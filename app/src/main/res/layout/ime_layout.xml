@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- جذر لوحة المفاتيح: شريط اقتراحات ثابت + حاوية الكيبورد (الوثيقة §6) -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/ime_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/kb_background"
+    android:orientation="vertical">
+
+    <!-- شريط علوي ثابت الارتفاع لا يختفي عند خلو النص (الوثيقة §3.10) -->
+    <com.example.smartkeyboard.toolbar.SuggestionToolbar
+        android:id="@+id/suggestion_toolbar"
+        android:layout_width="match_parent"
+        android:layout_height="48dp" />
+
+    <FrameLayout
+        android:id="@+id/keyboard_container"
+        android:layout_width="match_parent"
+        android:layout_height="280dp">
+
+        <!-- لوحة المفاتيح المخصصة (Views / Custom View — القرار المعتمد §1) -->
+        <com.example.smartkeyboard.keyboard.KeyboardView
+            android:id="@+id/keyboard_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <!-- منتقي الإيموجي (الوثيقة §3.6) -->
+        <androidx.emoji2.emojipicker.EmojiPickerView
+            android:id="@+id/emoji_picker"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone"
+            app:emojiGridColumns="9"
+            xmlns:app="http://schemas.android.com/apk/res-auto" />
+
+        <!-- بطاقة معاينة قبل/بعد (الوثيقة §3.1) -->
+        <com.example.smartkeyboard.toolbar.AiPreviewCard
+            android:id="@+id/preview_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top"
+            android:layout_margin="8dp"
+            android:visibility="gone" />
+    </FrameLayout>
+</LinearLayout>

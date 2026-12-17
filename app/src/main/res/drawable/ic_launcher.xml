@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- أيقونة التطبيق: لوحة مفاتيح مبسطة -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#2F6FED"
+        android:pathData="M14,30 a8,8 0 0 1 8,-8 h64 a8,8 0 0 1 8,8 v48 a8,8 0 0 1 -8,8 h-64 a8,8 0 0 1 -8,-8 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M24,38 h8 v8 h-8 z M36,38 h8 v8 h-8 z M48,38 h8 v8 h-8 z M60,38 h8 v8 h-8 z M72,38 h8 v8 h-8 z
+ M24,52 h8 v8 h-8 z M36,52 h8 v8 h-8 z M48,52 h8 v8 h-8 z M60,52 h8 v8 h-8 z M72,52 h8 v8 h-8 z
+ M36,66 h36 v6 h-36 z" />
+</vector>
