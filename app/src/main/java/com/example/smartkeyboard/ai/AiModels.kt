@@ -1,0 +1,51 @@
+package com.example.smartkeyboard.ai
+
+/**
+ * نماذج مهام الذكاء الاصطناعي وبرومبتاتها — الوثيقة §8.2
+ * (مع أداة الاختصار والإثراء كمسارين منفصلين §3.3، والترجمة §3.4).
+ */
+sealed class AiTask(val targetLang: String = "") {
+    data object Proofread : AiTask()
+    data object ReplyToClipboard : AiTask()
+    data object Shorten : AiTask()
+    data object Enrich : AiTask()
+    data class Translate(val language: String) : AiTask(language)
+
+    fun systemPrompt(): String = when (this) {
+        Proofread ->
+            "أنت مدقق لغوي محترف. دقق النص إملائياً ونحوياً وعلامات الترقيم باللغة العربية الفصحى أو لغة النص الأصلية. أرجع النص المدقق فقط دون أي شرح أو مقدمات."
+        ReplyToClipboard ->
+            "اكتب رداً مناسباً ومهذباً ومباشراً على التعليق التالي باللغة العربية الفصحى الواضحة. أرجع نص الرد فقط دون أي مقدمات."
+        Shorten ->
+            "اختصر النص التالي مع الحفاظ على المعنى الكامل بأسلوب عربي فصيح ومتماسك. أرجع النص المختصر فقط دون أي شرح."
+        Enrich ->
+            "أعد صياغة النص التالي وأثره ليكون أكثر احترافية وبلاغة وترابطاً باللغة العربية الفصحى دون حشو أو تغيير المعنى. أرجع النص النهائي فقط."
+        is Translate ->
+            "ترجم النص التالي بدقة وأسلوب طبيعي واحترافي إلى لغة: $language. أرجع الترجمة فقط دون أي مقدمات."
+    }
+}
+
+/** أداة ذكاء اصطناعي من شريط الأدوات — §3.1–3.4 */
+enum class AiTool(val title: String) {
+    PROOFREAD("تدقيق"),
+    REPLY("رد ذكي"),
+    SHORTEN("اختصار"),
+    ENRICH("إثراء"),
+    TRANSLATE("ترجمة");
+
+    fun toTask(language: String = ""): AiTask = when (this) {
+        PROOFREAD -> AiTask.Proofread
+        REPLY -> AiTask.ReplyToClipboard
+        SHORTEN -> AiTask.Shorten
+        ENRICH -> AiTask.Enrich
+        TRANSLATE -> AiTask.Translate(language.ifBlank { "الإنجليزية" })
+    }
+}
+
+/** قائمة اللغات للترجمة — قائمة قابلة للبحث في واجهة الشريط (§3.4) */
+val TRANSLATE_LANGUAGES: List<String> = listOf(
+    "الإنجليزية", "التركية", "الفرنسية", "الألمانية", "الإسبانية",
+    "الإيطالية", "البرتغالية", "الروسية", "الفارسية", "الأردية",
+    "الإندونيسية", "الملايوية", "الهندية", "الصينية المبسطة",
+    "اليابانية", "الكورية", "الهولندية", "السويدية"
+)

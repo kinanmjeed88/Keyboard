@@ -1,0 +1,76 @@
+# بناء APK واختبارات الوحدات — المرحلة الخامسة (الوثيقة §4)
+name: Build APK
+
+on:
+  push:
+    branches: [searchidf, arena/**]
+  pull_request:
+    branches: [searchidf]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Assemble Debug APK + Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v6
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle (with cache)
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build debug APK and run unit tests
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace 2>&1 | tee build-output.log
+
+      # قناة رؤية الأخطاء: سطور الخطأ تُنشر كتعليقات (Annotations) تُقرأ عبر واجهة Checks API
+      - name: Publish failure details
+        if: failure()
+        run: |
+          set +e
+          EXCERPT=$(grep -E "(FAILURE:|What went wrong|^[[:space:]]*> |e: file|error: |Caused by:|Could not|A problem|Unsupported|not supported|already applied|requires)" build-output.log 2>/dev/null | head -20 | cut -c1-400)
+          if [ -z "$EXCERPT" ]; then
+            EXCERPT=$(tail -40 build-output.log 2>/dev/null | cut -c1-400)
+          fi
+          while IFS= read -r line; do
+            if [ -n "$line" ]; then echo "::error::${line}"; fi
+          done <<< "$EXCERPT"
+          {
+            echo "### ❌ Build failed — key excerpts"
+            echo '```'
+            printf '%s\n' "$EXCERPT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unit test report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: smart-keyboard-debug-apk
+          path: app/build/outputs/apk/debug/*.apk

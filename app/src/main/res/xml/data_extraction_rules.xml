@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- سياسة النسخ الاحتلاطي: لا نسخ احتياطي للمفاتيح المشفرة (الوثيقة §5) -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="smart_kb_secure_prefs.xml" />
+        <exclude domain="sharedpref" path="smart_kb_secure_prefs.preferences_pb" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="smart_kb_secure_prefs.xml" />
+        <exclude domain="sharedpref" path="smart_kb_secure_prefs.preferences_pb" />
+    </device-transfer>
+</data-extraction-rules>
