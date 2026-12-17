@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
@@ -52,6 +53,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -64,8 +66,12 @@ import com.example.smartkeyboard.dictionary.LocalPredictor
 import com.example.smartkeyboard.ime.SmartKeyboardService
 import kotlinx.coroutines.launch
 
-/** حالة تفعيل الكيبورد في إعدادات النظام — تُحدَّث مع كل عودة للمقدمة. */
-private data class ImeSetupState(val isEnabled: Boolean, val isDefault: Boolean)
+/**
+ * حالة تفعيل الكيبورد في إعدادات النظام — تُحدَّث مع كل عودة للمقدمة.
+ * [isDefault]: null = الحالة غير متاحة على هذا الجهاز
+ * (Android 14+ يحمي `default_input_method` لتطبيقات targetSdk ≥34 بلا بديل عام).
+ */
+private data class ImeSetupState(val isEnabled: Boolean, val isDefault: Boolean?)
 
 /**
  * شاشة الإعدادات — النشاط الرئيسي في التطبيق (§1).
@@ -167,17 +173,34 @@ class SettingsActivity : ComponentActivity() {
                 PackageManager.PERMISSION_GRANTED
     }
 
-    /** يقرأ تفعيل الكيبورد ولوحته الافتراضية من Settings.Secure. */
+    /**
+     * يقرأ تفعيل الكيبورد وحالته الافتراضية.
+     *
+     * — التفعيل عبر InputMethodManager.getEnabledInputMethodList(): البديل
+     *   الرسمي الوارد في وثائق Google لمفتاح ENABLED_INPUT_METHODS المحظور
+     *   على التطبيقات ذات targetSdk ≥ 34 (وهو سبب تعطل سابق عند الفتح).
+     * — الافتراضي: DEFAULT_INPUT_METHOD محمي أيضاً على Android 14+ ولا
+     *   توجد واجهة عامة بديلة — نُعيد null فتعرض الواجهة حالة محايدة
+     *   بدل ادعاء خاطئ.
+     */
     private fun readImeState(): ImeSetupState {
-        val component = ComponentName(this, SmartKeyboardService::class.java).flattenToString()
-        val enabledList = Settings.Secure.getString(
-            contentResolver, Settings.Secure.ENABLED_INPUT_METHODS
-        )
-        val enabled = enabledList?.split(':')?.any { it == component } == true
-        val currentDefault = Settings.Secure.getString(
-            contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD
-        )
-        return ImeSetupState(isEnabled = enabled, isDefault = currentDefault == component)
+        val flat = ComponentName(this, SmartKeyboardService::class.java).flattenToString()
+        val imm = getSystemService(InputMethodManager::class.java)
+        val enabled = imm?.enabledInputMethodList?.any { it.id == flat } == true
+
+        val isDefault: Boolean? =
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                try {
+                    Settings.Secure.getString(
+                        contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD
+                    ) == flat
+                } catch (e: SecurityException) {
+                    null // بعض الأجهزة تفرض الحماية مبكراً
+                }
+            } else {
+                null // Android 14+ — محمي لتطبيقات targetSdk ≥ 34
+            }
+        return ImeSetupState(isEnabled = enabled, isDefault = isDefault)
     }
 }
 
@@ -429,7 +452,7 @@ private fun SettingsScreen(
             // ————————————— 5) الصلاحيات (§3.11) —————————————
             SectionCard(title = "الصلاحيات") {
                 StatusRow(
-                    ok = micGranted,
+                    state = micGranted,
                     okText = "إذن الميكروفون: ممنوح",
                     badText = "إذن الميكروفون: مطلوب للكتابة بالصوت"
                 )
@@ -487,14 +510,15 @@ private fun SetupSection(
     val context = LocalContext.current
     SectionCard(title = "إعداد الكيبورد") {
         StatusRow(
-            ok = imeState.isEnabled,
+            state = imeState.isEnabled,
             okText = "الكيبورد مفعّل في النظام",
             badText = "الكيبورد غير مفعّل بعد"
         )
         StatusRow(
-            ok = imeState.isDefault,
+            state = imeState.isDefault,
             okText = "الكيبورد هو لوحة المفاتيح الافتراضية",
-            badText = "الكيبورد ليس الافتراضي حالياً"
+            badText = "الكيبورد ليس الافتراضي حالياً",
+            infoText = "الافتراضي يُضبط من قائمة النظام بعد اختيارك"
         )
 
         Row(
@@ -524,9 +548,10 @@ private fun SetupSection(
                 !imeState.isEnabled ->
                     "اضغط «تفعيل الكيبورد» ثم فعّل «الكيبورد الذكي» من قائمة النظام، " +
                         "وسيعود لك هنا تحديث الحالة تلقائياً."
-                !imeState.isDefault ->
+                imeState.isDefault == true ->
+                    "كل شيء جاهز — اكتب في أي تطبيق لتجربة الكيبورد."
+                else ->
                     "ممتاز — الآن اضغط «اختيار كلوحة افتراضية» واختر «الكيبورد الذكي»."
-                else -> "كل شيء جاهز — اكتب في أي تطبيق لتجربة الكيبورد."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -543,26 +568,36 @@ private fun SetupSection(
     }
 }
 
-/** صف حالة بنج/خطأ بأيقونة نصية ولون من نمط الثيم (تباين مضمون). */
+/** صف حالة ثلاثي: ✓ نجاح / ✗ خطأ / • محايد عندما تكون الحالة غير متاحة. */
 @Composable
-private fun StatusRow(ok: Boolean, okText: String, badText: String) {
-    val color = if (ok) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.error
+private fun StatusRow(state: Boolean?, okText: String, badText: String, infoText: String? = null) {
+    val icon: String
+    val color: Color
+    val text: String
+    when (state) {
+        true -> {
+            icon = "✓"
+            color = MaterialTheme.colorScheme.primary
+            text = okText
+        }
+        false -> {
+            icon = "✗"
+            color = MaterialTheme.colorScheme.error
+            text = badText
+        }
+        null -> {
+            icon = "•"
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+            text = infoText ?: badText
+        }
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Text(icon, color = color, fontWeight = FontWeight.Bold, fontSize = 16.sp)
         Text(
-            if (ok) "✓" else "✗",
-            color = color,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp
-        )
-        Text(
-            if (ok) okText else badText,
+            text,
             color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.bodyMedium
         )
