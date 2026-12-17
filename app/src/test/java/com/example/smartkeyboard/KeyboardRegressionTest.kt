@@ -9,6 +9,8 @@ import org.junit.Test
 class KeyboardRegressionTest {
     @Test fun physicalRowsAndControls() {
         val rows = Layouts.buildRows("ar", true, true, true, false)
+        assertEquals(listOf("page", "comma", "lang", "space", "period", "enter"), rows.last().map { it.id })
+        assertEquals("شسيبلاتنمكط", rows[2].joinToString("") { it.output })
         assertEquals("١٢٣٤٥٦٧٨٩٠", rows.first().joinToString("") { it.output })
         assertEquals("ضصثقفغعهخحج", rows[1].joinToString("") { it.output })
         assertEquals("ذءؤرىةوزظد", rows[3].dropLast(1).joinToString("") { it.output })

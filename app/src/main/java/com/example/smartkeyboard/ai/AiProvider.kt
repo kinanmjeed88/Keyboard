@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 /**
  * مزوّد الذكاء الاصطناعي (Chat Completions) — الوثيقة §8.3
  * مع ضوابط §5 و§9:
- *  - مهلات 15s/25s وتنفيذ خارج Main Thread.
+ *  - مهلات 15s/75s وتنفيذ خارج Main Thread.
  *  - رفض Base URL غير HTTPS قبل أي إرسال.
  *  - سقف لحجم النص، وعدم إدراج المفتاح في رسائل الأخطاء أبداً.
  *  - لا يُستدعى إلا من إجراء صريح من المستخدم (ينفذه SmartKeyboardService).
@@ -24,7 +24,8 @@ class AiProvider(private val prefs: SecurePrefs) {
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(90, TimeUnit.SECONDS)
+        .readTimeout(75, TimeUnit.SECONDS)
         .build()
 
     suspend fun run(task: AiTask, inputText: String): Result<String> =
@@ -56,7 +57,7 @@ class AiProvider(private val prefs: SecurePrefs) {
                     else Result.success(names)
                 }
             } catch (e: Exception) {
-                Result.failure(IllegalStateException("تعذّر تحميل النماذج. تحقق من الاتصال أو أدخل الاسم يدوياً."))
+                Result.failure(connectionFailure(e))
             }
         }
 
@@ -100,7 +101,7 @@ class AiProvider(private val prefs: SecurePrefs) {
                 val payload = JSONObject().apply {
                     put("model", modelId)
                     put("messages", messages)
-                    put("temperature", 0.3)
+                    put("stream", false)
                 }
 
                 val request = Request.Builder()
@@ -111,13 +112,17 @@ class AiProvider(private val prefs: SecurePrefs) {
                     .build()
 
                 client.newCall(request).execute().use { response ->
-                    val body = response.body?.string().orEmpty()
+
                     if (!response.isSuccessful) {
                         // §5: لا نُدرج المفتاح أو محتوى النص في رسالة الخطأ
                         return@withContext Result.failure(
                             RuntimeException(userFacingHttpError(response.code))
                         )
                     }
+                    if (response.code == 202) return@withContext Result.failure(
+                        IllegalStateException("النموذج قيد التشغيل (202). أعد المحاولة بعد قليل.")
+                    )
+                    val body = response.body?.string().orEmpty()
                     val resultText = try {
                         JSONObject(body)
                             .getJSONArray("choices")
@@ -138,16 +143,28 @@ class AiProvider(private val prefs: SecurePrefs) {
                     }
                     Result.success(resultText)
                 }
-            } catch (e: java.net.UnknownHostException) {
-                Result.failure(RuntimeException("تعذر الوصول إلى الخادم. تحقق من اتصال الإنترنت."))
-            } catch (e: java.io.InterruptedIOException) {
-                Result.failure(RuntimeException("انتهت مهلة الاتصال بالخادم."))
             } catch (e: Exception) {
-                Result.failure(RuntimeException("حدث خطأ غير متوقع أثناء الاتصال."))
+                Result.failure(connectionFailure(e))
             }
         }
 
+    private fun connectionFailure(error: Exception): Exception {
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        val message = when (error) {
+            is java.net.UnknownHostException -> "تعذر العثور على الخادم. تحقق من العنوان والاتصال."
+            is javax.net.ssl.SSLException -> "تعذر تأمين اتصال TLS. تحقق من الشهادة ووقت الجهاز والشبكة."
+            is java.io.InterruptedIOException -> "انتهت مهلة الخادم. جرّب نموذجاً آخر أو أعد المحاولة."
+            is java.io.IOException -> "انقطع الاتصال بالخادم. تحقق من الشبكة أو إعدادات VPN."
+            is IllegalArgumentException -> "تحقق من المفتاح والعنوان واحذف المسافات والأسطر الزائدة."
+            is org.json.JSONException -> "لم يُرجع الخادم قائمة نماذج متوافقة."
+            else -> "تعذر إكمال الطلب (${error.javaClass.simpleName})."
+        }
+        return IllegalStateException(message)
+    }
+
     private fun userFacingHttpError(code: Int): String = when (code) {
+        400, 422 -> "رفض الخادم الطلب ($code). اختر نموذجاً يدعم المحادثة النصية."
+        in 300..399 -> "العنوان يعيد التوجيه. أدخل عنوان واجهة API النهائي مباشرة."
         401, 403 -> "مفتاح API غير صالح أو غير مصرّح به."
         404 -> "عنوان الخادم أو اسم النموذج غير صحيح."
         410 -> "لم يعد النموذج أو مسار المحادثة متاحاً (410). اختر نموذج محادثة آخر من إعدادات الكيبورد أو تحقق من عنوان الخادم."

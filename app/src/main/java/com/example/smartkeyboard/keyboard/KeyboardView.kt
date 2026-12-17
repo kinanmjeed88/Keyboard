@@ -113,6 +113,7 @@ class KeyboardView @JvmOverloads constructor(
         strokeWidth = resources.displayMetrics.density
         color = 0x99000000.toInt()
     }
+    private val globe = requireNotNull(ContextCompat.getDrawable(context, R.drawable.ic_kb_language)).mutate()
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     // ——— حالة اللمس ———
@@ -198,7 +199,7 @@ class KeyboardView @JvmOverloads constructor(
         val h = height.toFloat()
 
         handleHeight = 14f * density
-        halfGap = 2.5f * density
+        halfGap = 2f * density
         val padH = 3f * density
         val padV = 2.5f * density
 
@@ -220,9 +221,9 @@ class KeyboardView @JvmOverloads constructor(
                 val cell = RectF(cellLeft, rowTop, cellLeft + cellW, rowTop + rowHeight)
                 val visual = RectF(
                     cell.left + halfGap,
-                    cell.top + halfGap,
+                    cell.top + halfGap * 2,
                     cell.right - halfGap,
-                    cell.bottom - halfGap
+                    cell.bottom - halfGap * 2
                 )
                 if (visual.width() > 2f && visual.height() > 2f) {
                     result.add(PlacedKey(key, visual, cell))
@@ -268,6 +269,16 @@ class KeyboardView @JvmOverloads constructor(
                 k.isAccent && isPressed -> colors.accentLabel
                 k.isSpecial -> colors.specialLabel
                 else -> colors.label
+            }
+            if (k.kind == Layouts.Kind.SWITCH_LANGUAGE) {
+                val side = min(r.width(), r.height()) * 0.8f
+                globe.setTint(textPaint.color)
+                globe.setBounds(0, 0, side.toInt(), side.toInt())
+                canvas.save()
+                canvas.translate(r.centerX() - side / 2, r.centerY() - side / 2)
+                globe.draw(canvas)
+                canvas.restore()
+                continue
             }
             val base = min(r.height() * 0.50f, r.width() * 0.62f)
             val size = if (k.label.length > 2) base * 0.70f else base

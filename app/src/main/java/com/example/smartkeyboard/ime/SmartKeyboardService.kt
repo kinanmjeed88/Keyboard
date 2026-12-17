@@ -43,6 +43,10 @@ import kotlin.math.min
 class SmartKeyboardService : InputMethodService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var history: ClipHistory
+    private var clipPanel: ClipPanel? = null
+    private val clipboard by lazy { getSystemService(ClipboardManager::class.java)!! }
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
     private lateinit var prefs: SecurePrefs
     private lateinit var appSettings: AppSettings
     private lateinit var aiProvider: AiProvider
@@ -96,6 +100,9 @@ class SmartKeyboardService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         prefs = SecurePrefs(this)
+        history = ClipHistory(serviceScope, prefs)
+        history.onChange = { clipPanel?.render() }
+        clipboard.addPrimaryClipChangedListener(clipListener)
         appSettings = AppSettings(this)
         aiProvider = AiProvider(prefs)
         predictor = LocalPredictor(this)
@@ -129,6 +136,7 @@ class SmartKeyboardService : InputMethodService() {
         val emoji: EmojiPickerView = view.findViewById(R.id.emoji_picker)
         val card: AiPreviewCard = view.findViewById(R.id.preview_card)
 
+        closeClips()
         toolbar = tb
         keyboard = kv
         keyboardContainer = cont
@@ -180,6 +188,10 @@ class SmartKeyboardService : InputMethodService() {
         }
         bar.findViewById<View>(R.id.tool_edit).setOnClickListener { anchor ->
             android.widget.PopupMenu(anchor.context, anchor).apply {
+                menu.add("بحث في الحافظة بالنص المحدد").setOnMenuItemClickListener {
+                    if (!isSensitiveField) openClips(currentInputConnection?.getSelectedText(0)?.toString().orEmpty())
+                    true
+                }
                 menu.add("تحديد الكل").setOnMenuItemClickListener { edit(android.R.id.selectAll); true }
                 menu.add("قص").setOnMenuItemClickListener { edit(android.R.id.cut); true }
                 menu.add("تراجع").setOnMenuItemClickListener { edit(android.R.id.undo); true }
@@ -194,7 +206,10 @@ class SmartKeyboardService : InputMethodService() {
             }
         }
         bar.findViewById<View>(R.id.tool_copy).setOnClickListener { edit(android.R.id.copy) }
-        bar.findViewById<View>(R.id.tool_paste).setOnClickListener { edit(android.R.id.paste) }
+        bar.findViewById<View>(R.id.tool_paste).apply {
+            setOnClickListener { if (clipPanel == null) openClips() else closeClips() }
+            setOnLongClickListener { edit(android.R.id.paste); true }
+        }
         bar.findViewById<View>(R.id.tool_language).setOnClickListener {
             handleKeyboardAction(KeyboardAction.SWITCH_LANGUAGE)
         }
@@ -273,6 +288,9 @@ class SmartKeyboardService : InputMethodService() {
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
+        closeClips()
+        voiceHelper?.destroy()
+        isSensitiveField = InputHelper.isSensitiveField(info)
         pendingUndo = null
         currentTarget = null
         currentTask = null
@@ -327,11 +345,13 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     override fun onWindowHidden() {
+        closeClips()
         super.onWindowHidden()
         voiceHelper?.destroy()
     }
 
     override fun onDestroy() {
+        clipboard.removePrimaryClipChangedListener(clipListener)
         serviceScope.cancel()
         voiceHelper?.destroy()
         super.onDestroy()
@@ -418,6 +438,7 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     private fun setEmojiVisible(visible: Boolean) {
+        closeClips()
         emojiVisible = visible
         keyboard?.visibility = if (visible) View.GONE else View.VISIBLE
         emojiPicker?.visibility = if (visible) View.VISIBLE else View.GONE
@@ -426,6 +447,25 @@ class SmartKeyboardService : InputMethodService() {
     // ————————————————— الصوت (§3.11) —————————————————
 
     private fun startVoiceInput() {
+        if (isSensitiveField) {
+            toolbar?.showMessage(getString(R.string.error_sensitive_field), isError = true)
+            return
+        }
+        closeClips()
+        // Use the native Google voice IME when installed and enabled by the user.
+        val manager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        val google = manager.enabledInputMethodList.firstOrNull { ime ->
+            ime.packageName in setOf("com.google.android.googlequicksearchbox", "com.google.android.tts") &&
+                (0 until ime.subtypeCount).any { ime.getSubtypeAt(it).mode == "voice" }
+        }
+        if (google != null && android.os.Build.VERSION.SDK_INT >= 28) {
+            try {
+                switchInputMethod(google.id)
+                return
+            } catch (_: SecurityException) {
+                // The system may have disabled the IME since enumeration.
+            }
+        }
         val granted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         if (!granted) {
@@ -447,15 +487,45 @@ class SmartKeyboardService : InputMethodService() {
 
     // ————————————————— الحافظة (§3.2 / §5) —————————————————
 
-    private fun getClipboardText(): String {
+    private fun clipboardTexts(): List<String> {
+        if (isSensitiveField) return emptyList()
         return try {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = cm.primaryClip ?: return ""
-            if (clip.itemCount == 0) return ""
-            clip.getItemAt(0).coerceToText(this)?.toString().orEmpty()
-        } catch (_: Exception) {
-            ""
+            val clip = clipboard.primaryClip ?: return emptyList()
+            if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) {
+                return emptyList()
+            }
+            (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).text?.toString() }
+        } catch (_: SecurityException) {
+            emptyList()
         }
+    }
+
+    private fun captureClip() {
+        if (prefs.historyEnabled && !isSensitiveField) clipboardTexts().forEach(history::add)
+    }
+
+    private fun getClipboardText() = clipboardTexts().joinToString("\n")
+
+    private fun closeClips() {
+        clipPanel?.let { keyboardContainer?.removeView(it) }
+        clipPanel = null
+    }
+
+    private fun openClips(search: String = "") {
+        if (isSensitiveField) {
+            toolbar?.showMessage(getString(R.string.error_sensitive_field), isError = true)
+            return
+        }
+        val container = keyboardContainer ?: return
+        setEmojiVisible(false)
+        captureClip()
+        val panel = ClipPanel(container.context, history, prefs, ::captureClip, { text ->
+            if (!isSensitiveField) currentInputConnection?.commitText(text, 1)
+            closeClips()
+        }, ::closeClips)
+        panel.query = search
+        clipPanel = panel
+        container.addView(panel, FrameLayout.LayoutParams(-1, -1))
     }
 
     // ————————————————— مهام الذكاء الاصطناعي (§3.1–3.4) —————————————————
