@@ -24,18 +24,20 @@ class SecurePrefs(context: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
     )
 
-    var apiKey: String
-        get() = prefs.getString("api_key", "") ?: ""
-        set(value) = prefs.edit().putString("api_key", value.trim()).apply()
+    fun saveConnection(key: String, url: String, model: String) {
+        prefs.edit().putString("api_key", key).putString("base_url", url)
+            .putString("model_name", model).apply()
+    }
 
-    var baseUrl: String
+    val apiKey: String
+        get() = prefs.getString("api_key", "") ?: ""
+
+    val baseUrl: String
         get() = prefs.getString("base_url", "https://api.openai.com/v1")
             ?: "https://api.openai.com/v1"
-        set(value) = prefs.edit().putString("base_url", value.trim().trimEnd('/')).apply()
 
-    var modelName: String
+    val modelName: String
         get() = prefs.getString("model_name", "gpt-4o-mini") ?: "gpt-4o-mini"
-        set(value) = prefs.edit().putString("model_name", value.trim()).apply()
 
     fun getKeyboardHeightDp(orientation: Int): Int {
         val key = if (orientation == Configuration.ORIENTATION_LANDSCAPE) "h_land" else "h_port"
@@ -48,24 +50,8 @@ class SecurePrefs(context: Context) {
         prefs.edit().putInt(key, dp.coerceIn(180, 420)).apply()
     }
 
-    companion object {
-        /**
-         * الوثيقة §9: التحقق من Base URL باستخدام HTTPS ومنع الوجهات غير الموثوقة.
-         * يعيد رسالة خطأ بالعربية إذا كان العنوان غير صالح.
-         */
-        fun validateBaseUrl(url: String): String? {
-            val trimmed = url.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return "عنوان الخادم فارغ."
-            if (!trimmed.startsWith("https://", ignoreCase = true)) {
-                return "يجب استخدام عنوان HTTPS موثوق فقط."
-            }
-            val host = trimmed.removePrefix("https://").removePrefix("HTTPS://")
-                .substringBefore('/').substringBefore('?')
-            if (host.isBlank() || !host.contains('.')) {
-                return "عنوان الخادم غير صالح."
-            }
-            return null
-        }
+    fun removeKey() {
+        prefs.edit().remove("api_key").apply()
     }
 }
 
@@ -89,6 +75,6 @@ class AppSettings(context: Context) {
 
     /** نسق الأرقام: "123" أو "١٢٣" — الوثيقة §3.12 */
     var arabicNumerals: Boolean
-        get() = prefs.getBoolean("arabic_numerals", false)
+        get() = prefs.getBoolean("arabic_numerals", true)
         set(value) = prefs.edit().putBoolean("arabic_numerals", value).apply()
 }

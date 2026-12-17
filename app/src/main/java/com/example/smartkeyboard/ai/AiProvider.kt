@@ -22,13 +22,51 @@ import java.util.concurrent.TimeUnit
 class AiProvider(private val prefs: SecurePrefs) {
 
     private val client = OkHttpClient.Builder()
+        .followRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
     suspend fun run(task: AiTask, inputText: String): Result<String> =
+        request(task, inputText, prefs.apiKey, prefs.baseUrl, prefs.modelName)
+
+    suspend fun listModels(key: String, url: String): Result<List<String>> =
         withContext(Dispatchers.IO) {
-            if (prefs.apiKey.isBlank()) {
+            val endpoint = ChatEndpoint.models(url) ?: return@withContext Result.failure(
+                IllegalArgumentException("أدخل عنوان HTTPS صالحاً للخادم.")
+            )
+            if (key.isBlank()) return@withContext Result.failure(
+                IllegalArgumentException("أدخل مفتاح API أولاً.")
+            )
+            try {
+                val request = Request.Builder().url(endpoint)
+                    .header("Authorization", "Bearer ${key.trim()}").build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val message = if (response.code in listOf(404, 405, 410)) {
+                            "قائمة النماذج غير متاحة. أدخل اسم نموذج المحادثة يدوياً."
+                        } else userFacingHttpError(response.code)
+                        return@withContext Result.failure(IllegalStateException(message))
+                    }
+                    val data = JSONObject(response.body?.string().orEmpty()).getJSONArray("data")
+                    val names = (0 until data.length()).mapNotNull { index ->
+                        (data.optJSONObject(index)?.opt("id") as? String)?.takeIf { it.isNotBlank() }
+                    }.distinct().sorted()
+                    if (names.isEmpty()) Result.failure(IllegalStateException("قائمة النماذج فارغة."))
+                    else Result.success(names)
+                }
+            } catch (e: Exception) {
+                Result.failure(IllegalStateException("تعذّر تحميل النماذج. تحقق من الاتصال أو أدخل الاسم يدوياً."))
+            }
+        }
+
+    suspend fun testConnection(key: String, url: String, model: String): Result<String> =
+        request(AiTask.Proofread, "Hello.", key, url, model)
+
+    private suspend fun request(
+        task: AiTask, inputText: String, key: String, url: String, model: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+            if (key.isBlank()) {
                 return@withContext Result.failure(
                     IllegalStateException("يرجى إدخال مفتاح API من إعدادات الكيبورد.")
                 )
@@ -40,9 +78,12 @@ class AiProvider(private val prefs: SecurePrefs) {
             }
 
             // §9: التحقق من HTTPS قبل بناء الطلب
-            val baseError = SecurePrefs.validateBaseUrl(prefs.baseUrl)
-            if (baseError != null) {
-                return@withContext Result.failure(IllegalStateException(baseError))
+            val endpoint = ChatEndpoint.resolve(url) ?: return@withContext Result.failure(
+                IllegalArgumentException("أدخل عنوان HTTPS صالحاً للخادم.")
+            )
+            val modelId = ChatEndpoint.model(model)
+            if (modelId.isBlank() || modelId.any { it.isWhitespace() }) {
+                return@withContext Result.failure(IllegalArgumentException("تحقق من اسم النموذج."))
             }
 
             // §9: سقف لحجم النص المُرسل
@@ -57,14 +98,14 @@ class AiProvider(private val prefs: SecurePrefs) {
                 }
 
                 val payload = JSONObject().apply {
-                    put("model", prefs.modelName)
+                    put("model", modelId)
                     put("messages", messages)
                     put("temperature", 0.3)
                 }
 
                 val request = Request.Builder()
-                    .url("${prefs.baseUrl}/chat/completions")
-                    .addHeader("Authorization", "Bearer ${prefs.apiKey}")
+                    .url(endpoint)
+                    .addHeader("Authorization", "Bearer $key")
                     .addHeader("Content-Type", "application/json")
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()
@@ -82,7 +123,7 @@ class AiProvider(private val prefs: SecurePrefs) {
                             .getJSONArray("choices")
                             .getJSONObject(0)
                             .getJSONObject("message")
-                            .getString("content")
+                            .get("content").let { it as String }
                             .trim()
                     } catch (parseError: Exception) {
                         // §9: استجابة غير مطابقة للمخطط
@@ -109,6 +150,7 @@ class AiProvider(private val prefs: SecurePrefs) {
     private fun userFacingHttpError(code: Int): String = when (code) {
         401, 403 -> "مفتاح API غير صالح أو غير مصرّح به."
         404 -> "عنوان الخادم أو اسم النموذج غير صحيح."
+        410 -> "لم يعد النموذج أو مسار المحادثة متاحاً (410). اختر نموذج محادثة آخر من إعدادات الكيبورد أو تحقق من عنوان الخادم."
         429 -> "تجاوزت حد الاستخدام أو الرصيد المسموح. حاول لاحقاً."
         in 500..599 -> "خادم الذكاء الاصطناعي لا يستجيب حالياً."
         else -> "فشل الاتصال ($code)"

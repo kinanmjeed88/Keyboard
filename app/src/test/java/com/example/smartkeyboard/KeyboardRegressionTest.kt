@@ -1,0 +1,33 @@
+package com.example.smartkeyboard
+
+import com.example.smartkeyboard.ai.ChatEndpoint
+import com.example.smartkeyboard.keyboard.Layouts
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class KeyboardRegressionTest {
+    @Test fun physicalRowsAndControls() {
+        val rows = Layouts.buildRows("ar", true, true, true, false)
+        assertEquals("١٢٣٤٥٦٧٨٩٠", rows.first().joinToString("") { it.output })
+        assertEquals("ضصثقفغعهخحج", rows[1].joinToString("") { it.output })
+        assertEquals("ذءؤرىةوزظد", rows[3].dropLast(1).joinToString("") { it.output })
+        for (lang in listOf("ar", "en")) for (letters in listOf(true, false)) {
+            val layout = Layouts.buildRows(lang, letters, true, true, false)
+            assertEquals("backspace", layout[3].last().id)
+            assertEquals(rows.last().map { it.id }, layout.last().map { it.id })
+        }
+    }
+
+    @Test fun chatConfiguration() {
+        val host = "https://integrate.api.nvidia.com"
+        val endpoint = "$host/v1/chat/completions"
+        for (url in listOf(host, "$host/v1/", endpoint)) {
+            assertEquals(endpoint, ChatEndpoint.resolve(url))
+            assertEquals("$host/v1/models", ChatEndpoint.models(url))
+        }
+        assertEquals("meta/llama", ChatEndpoint.model(" meta / llama "))
+        assertNull(ChatEndpoint.resolve("http://example.org"))
+        assertNull(ChatEndpoint.resolve("https://example.org/?key=x"))
+    }
+}

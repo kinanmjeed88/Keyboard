@@ -29,20 +29,20 @@ object Layouts {
 
     // ————————————————— العربي —————————————————
 
-    private val AR_ROW1 = listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح", "ج", "د")
+    private val AR_ROW1 = listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح", "ج")
     private val AR_ROW2 = listOf("ش", "س", "ي", "ب", "ل", "ا", "ت", "ن", "م", "ك", "ط")
-    private val AR_ROW3 = listOf("ئ", "ء", "ؤ", "ر", "لا", "ى", "ة", "و", "ز", "ظ")
+    private val AR_ROW3 = listOf("ذ", "ء", "ؤ", "ر", "ى", "ة", "و", "ز", "ظ", "د")
 
     /** الحروف الثانوية والهمزات عبر الضغط المطول (§3.13) */
     private fun arSecondaries(letter: String): List<String> = when (letter) {
         "ا" -> listOf("أ", "إ", "آ", "ٱ", "ـ")
         "و" -> listOf("ؤ")
-        "ي" -> listOf("ى")
+        "ي" -> listOf("ئ", "ى")
         "ه" -> listOf("ة")
         "د" -> listOf("ذ")
         "ت" -> listOf("ـّ")
         "ز" -> listOf("ـْ")
-        "ل" -> listOf("لآ", "لأ", "لإ")
+        "ل" -> listOf("لا", "لآ", "لأ", "لإ")
         else -> emptyList()
     }
 
@@ -102,8 +102,8 @@ object Layouts {
                     id = "num_$i",
                     label = d,
                     output = d,
-                    // رموز مساندة (!@#…) للأرقام ASCII فقط
-                    secondaries = DIGIT_SECONDARIES[d] ?: emptyList()
+                    // رموز مساندة (!@#…) لكلا نسقي الأرقام
+                    secondaries = DIGIT_SECONDARIES[((i + 1) % 10).toString()] ?: emptyList()
                 )
             }
         }
@@ -168,7 +168,7 @@ object Layouts {
             if (lang == LANG_AR) "أبج" else "ABC"
         }
         val comma = if (lang == LANG_AR) "،" else ","
-        val spaceLabel = if (lang == LANG_AR) " " else " "
+        val spaceLabel = if (lang == LANG_AR) "العربية" else "English"
         return listOf(
             KeyDef("page", pageLabel, Kind.SWITCH_PAGE, weight = 1.4f, isSpecial = true),
             KeyDef("comma", comma, output = comma, weight = 1.1f),
@@ -176,12 +176,12 @@ object Layouts {
             KeyDef("period", ".", output = ".", weight = 1.1f),
             KeyDef(
                 "lang",
-                if (lang == LANG_AR) "ABC" else "ع",
+                "🌐",
                 Kind.SWITCH_LANGUAGE, weight = 1.4f, isSpecial = true
             ),
             KeyDef("emoji", "☺", Kind.EMOJI, weight = 1.3f, isSpecial = true),
             KeyDef("mic", "🎤", Kind.MIC, weight = 1.3f, isSpecial = true),
-            KeyDef("enter", "⏎", Kind.ENTER, weight = 1.6f, isSpecial = true, isAccent = true)
+            KeyDef("enter", "→", Kind.ENTER, weight = 1.6f, isSpecial = true, isAccent = true)
         )
     }
 }

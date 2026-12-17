@@ -25,6 +25,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -65,6 +69,8 @@ import com.example.smartkeyboard.data.SecurePrefs
 import com.example.smartkeyboard.dictionary.LocalPredictor
 import com.example.smartkeyboard.ime.SmartKeyboardService
 import kotlinx.coroutines.launch
+import com.example.smartkeyboard.ai.AiProvider
+import com.example.smartkeyboard.ai.ChatEndpoint
 
 /**
  * حالة تفعيل الكيبورد في إعدادات النظام — تُحدَّث مع كل عودة للمقدمة.
@@ -255,6 +261,12 @@ private fun SettingsScreen(
     var apiKey by remember { mutableStateOf(secure.apiKey) }
     var baseUrl by remember { mutableStateOf(secure.baseUrl) }
     var modelName by remember { mutableStateOf(secure.modelName) }
+    var hasSavedKey by remember { mutableStateOf(secure.apiKey.isNotEmpty()) }
+    var models by remember(apiKey, baseUrl) { mutableStateOf(emptyList<String>()) }
+    var loadingModels by remember { mutableStateOf(false) }
+    var connectionError by remember(apiKey, baseUrl, modelName) { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    val provider = remember(secure) { AiProvider(secure) }
     var keySaved by remember { mutableStateOf(false) }
 
     var showNumberRow by remember { mutableStateOf(settings.showNumberRow) }
@@ -310,6 +322,7 @@ private fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
+                    enabled = !testing && !loadingModels,
                     value = apiKey,
                     onValueChange = { apiKey = it; keySaved = false },
                     label = { Text("مفتاح API") },
@@ -318,6 +331,7 @@ private fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
+                    enabled = !testing && !loadingModels,
                     value = baseUrl,
                     onValueChange = { baseUrl = it; keySaved = false },
                     label = { Text("عنوان الخادم (HTTPS)") },
@@ -325,28 +339,86 @@ private fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
+                    enabled = !testing && !loadingModels,
                     value = modelName,
                     onValueChange = { modelName = it; keySaved = false },
                     label = { Text("اسم النموذج") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = {
-                        val error = SecurePrefs.validateBaseUrl(baseUrl)
-                        if (error != null) {
-                            Toast.makeText(context, error, Toast.LENGTH_LONG).show()
-                            return@Button
+                connectionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                OutlinedButton(enabled = !testing && !loadingModels, onClick = {
+                    connectionError = null
+                    loadingModels = true
+                    scope.launch {
+                        try {
+                            provider.listModels(apiKey, baseUrl)
+                                .onSuccess { models = it }
+                                .onFailure { connectionError = it.message }
+                        } finally {
+                            loadingModels = false
                         }
-                        secure.apiKey = apiKey
-                        secure.baseUrl = baseUrl
-                        secure.modelName = modelName
-                        keySaved = true
-                    }) { Text("حفظ") }
+                    }
+                }) { Text(if (loadingModels) "جارٍ تحميل النماذج…" else "عرض نماذج الخادم") }
+                if (models.isNotEmpty()) {
+                    var query by remember { mutableStateOf("") }
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { models = emptyList() },
+                        title = { Text("اختر نموذجاً يدعم المحادثة") },
+                        text = {
+                            Column {
+                                OutlinedTextField(value = query, onValueChange = { query = it },
+                                    label = { Text("بحث بالاسم") }, singleLine = true)
+                                val matches = models.filter { it.contains(query.trim(), ignoreCase = true) }
+                                if (matches.isEmpty()) Text("لا توجد نتائج")
+                                LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                                    items(matches, key = { it }) { id ->
+                                        TextButton(onClick = {
+                                            modelName = id
+                                            keySaved = false
+                                            models = emptyList()
+                                        }) { Text(id) }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { models = emptyList() }) { Text("إغلاق") } }
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(enabled = !testing && !loadingModels, onClick = {
+                        val key = apiKey.trim()
+                        val url = baseUrl.trim().trimEnd('/')
+                        val model = ChatEndpoint.model(modelName)
+                        connectionError = null
+                        testing = true
+                        keySaved = false
+                        scope.launch {
+                            try {
+                                provider.testConnection(key, url, model).onSuccess {
+                                    secure.saveConnection(key, url, model)
+                                    hasSavedKey = true
+                                    modelName = model
+                                    keySaved = true
+                                }.onFailure {
+                                    connectionError = it.message
+                                }
+                            } finally {
+                                testing = false
+                            }
+                        }
+                    }) { Text(if (testing) "جارٍ الاختبار…" else "اختبار وحفظ") }
+                    if (apiKey.isBlank() && hasSavedKey) {
+                        androidx.compose.material3.TextButton(enabled = !testing && !loadingModels, onClick = {
+                            secure.removeKey()
+                            hasSavedKey = false
+                            Toast.makeText(context, "تم حذف المفتاح", Toast.LENGTH_SHORT).show()
+                        }) { Text("حذف المفتاح") }
+                    }
                     if (keySaved) {
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            "✓ تم الحفظ بأمان",
+                            "✓ نجح الاتصال وتم الحفظ",
                             color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.labelLarge
                         )
