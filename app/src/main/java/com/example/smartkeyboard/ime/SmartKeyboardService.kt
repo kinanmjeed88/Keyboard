@@ -144,8 +144,9 @@ class SmartKeyboardService : InputMethodService() {
             currentInputConnection?.commitText(out, 1)
         }
         kv.onAction = { action -> handleKeyboardAction(action) }
-        kv.onHeightDrag = { dp -> applyKeyboardHeight(dp, persist = true) }
+        kv.onHeightDrag = ::applyKeyboardHeight
 
+        bindTools(tb)
         tb.onSuggestionSelected = { s -> commitSuggestion(s) }
         tb.onAiToolSelected = { tool, lang -> startAiTask(tool.toTask(lang)) }
         tb.onClipboardAction = { startAiTask(AiTask.ReplyToClipboard) }
@@ -165,6 +166,41 @@ class SmartKeyboardService : InputMethodService() {
         )
         setEmojiVisible(false)
         return view
+    }
+
+    private fun bindTools(bar: SuggestionToolbar) {
+        fun edit(action: Int) {
+            if (isSensitiveField && action != android.R.id.paste) {
+                bar.showMessage(getString(R.string.error_sensitive_field), isError = true)
+                return
+            }
+            if (currentInputConnection?.performContextMenuAction(action) != true) {
+                bar.showMessage("المحرّر لا يدعم هذا الإجراء", isError = true)
+            }
+        }
+        bar.findViewById<View>(R.id.tool_edit).setOnClickListener { anchor ->
+            android.widget.PopupMenu(anchor.context, anchor).apply {
+                menu.add("تحديد الكل").setOnMenuItemClickListener { edit(android.R.id.selectAll); true }
+                menu.add("قص").setOnMenuItemClickListener { edit(android.R.id.cut); true }
+                menu.add("تراجع").setOnMenuItemClickListener { edit(android.R.id.undo); true }
+                menu.add("إعادة").setOnMenuItemClickListener { edit(android.R.id.redo); true }
+                menu.add("الإعدادات").setOnMenuItemClickListener {
+                    startActivity(Intent(this@SmartKeyboardService,
+                        com.example.smartkeyboard.ui.SettingsActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }
+                show()
+            }
+        }
+        bar.findViewById<View>(R.id.tool_copy).setOnClickListener { edit(android.R.id.copy) }
+        bar.findViewById<View>(R.id.tool_paste).setOnClickListener { edit(android.R.id.paste) }
+        bar.findViewById<View>(R.id.tool_language).setOnClickListener {
+            handleKeyboardAction(KeyboardAction.SWITCH_LANGUAGE)
+        }
+        bar.findViewById<View>(R.id.tool_emoji).setOnClickListener { setEmojiVisible(!emojiVisible) }
+        bar.findViewById<View>(R.id.tool_voice).setOnClickListener { startVoiceInput() }
+        bar.findViewById<View>(R.id.tool_proof).setOnClickListener { startAiTask(AiTask.Proofread) }
     }
 
     private fun themedContext(): Context {

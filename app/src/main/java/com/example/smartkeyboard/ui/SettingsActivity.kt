@@ -65,6 +65,8 @@ import com.example.smartkeyboard.data.SecurePrefs
 import com.example.smartkeyboard.dictionary.LocalPredictor
 import com.example.smartkeyboard.ime.SmartKeyboardService
 import kotlinx.coroutines.launch
+import com.example.smartkeyboard.ai.AiProvider
+import com.example.smartkeyboard.ai.ChatEndpoint
 
 /**
  * حالة تفعيل الكيبورد في إعدادات النظام — تُحدَّث مع كل عودة للمقدمة.
@@ -255,6 +257,9 @@ private fun SettingsScreen(
     var apiKey by remember { mutableStateOf(secure.apiKey) }
     var baseUrl by remember { mutableStateOf(secure.baseUrl) }
     var modelName by remember { mutableStateOf(secure.modelName) }
+    var hasSavedKey by remember { mutableStateOf(secure.apiKey.isNotEmpty()) }
+    var testing by remember { mutableStateOf(false) }
+    val provider = remember(secure) { AiProvider(secure) }
     var keySaved by remember { mutableStateOf(false) }
 
     var showNumberRow by remember { mutableStateOf(settings.showNumberRow) }
@@ -310,6 +315,7 @@ private fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
+                    enabled = !testing,
                     value = apiKey,
                     onValueChange = { apiKey = it; keySaved = false },
                     label = { Text("مفتاح API") },
@@ -318,6 +324,7 @@ private fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
+                    enabled = !testing,
                     value = baseUrl,
                     onValueChange = { baseUrl = it; keySaved = false },
                     label = { Text("عنوان الخادم (HTTPS)") },
@@ -325,6 +332,7 @@ private fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
+                    enabled = !testing,
                     value = modelName,
                     onValueChange = { modelName = it; keySaved = false },
                     label = { Text("اسم النموذج") },
@@ -332,21 +340,38 @@ private fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = {
-                        val error = SecurePrefs.validateBaseUrl(baseUrl)
-                        if (error != null) {
-                            Toast.makeText(context, error, Toast.LENGTH_LONG).show()
-                            return@Button
+                    Button(enabled = !testing, onClick = {
+                        val key = apiKey.trim()
+                        val url = baseUrl.trim().trimEnd('/')
+                        val model = ChatEndpoint.model(modelName)
+                        testing = true
+                        keySaved = false
+                        scope.launch {
+                            try {
+                                provider.testConnection(key, url, model).onSuccess {
+                                    secure.saveConnection(key, url, model)
+                                    hasSavedKey = true
+                                    modelName = model
+                                    keySaved = true
+                                }.onFailure {
+                                    Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+                                }
+                            } finally {
+                                testing = false
+                            }
                         }
-                        secure.apiKey = apiKey
-                        secure.baseUrl = baseUrl
-                        secure.modelName = modelName
-                        keySaved = true
-                    }) { Text("حفظ") }
+                    }) { Text(if (testing) "جارٍ الاختبار…" else "اختبار وحفظ") }
+                    if (apiKey.isBlank() && hasSavedKey) {
+                        androidx.compose.material3.TextButton(enabled = !testing, onClick = {
+                            secure.removeKey()
+                            hasSavedKey = false
+                            Toast.makeText(context, "تم حذف المفتاح", Toast.LENGTH_SHORT).show()
+                        }) { Text("حذف المفتاح") }
+                    }
                     if (keySaved) {
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            "✓ تم الحفظ بأمان",
+                            "✓ نجح الاتصال وتم الحفظ",
                             color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.labelLarge
                         )

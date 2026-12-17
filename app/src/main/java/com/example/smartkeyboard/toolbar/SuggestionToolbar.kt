@@ -47,7 +47,7 @@ class SuggestionToolbar @JvmOverloads constructor(
     private val hideMessageRunnable = Runnable { showMessageInternal(null) }
 
     init {
-        orientation = HORIZONTAL
+        orientation = VERTICAL
         LayoutInflater.from(context).inflate(R.layout.view_suggestion_toolbar, this, true)
         chipContainer = findViewById(R.id.suggestions_chip_container)
         aiToolsButton = findViewById(R.id.ai_tools_button)

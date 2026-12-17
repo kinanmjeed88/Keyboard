@@ -22,13 +22,21 @@ import java.util.concurrent.TimeUnit
 class AiProvider(private val prefs: SecurePrefs) {
 
     private val client = OkHttpClient.Builder()
+        .followRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
     suspend fun run(task: AiTask, inputText: String): Result<String> =
-        withContext(Dispatchers.IO) {
-            if (prefs.apiKey.isBlank()) {
+        request(task, inputText, prefs.apiKey, prefs.baseUrl, prefs.modelName)
+
+    suspend fun testConnection(key: String, url: String, model: String): Result<String> =
+        request(AiTask.Proofread, "Hello.", key, url, model)
+
+    private suspend fun request(
+        task: AiTask, inputText: String, key: String, url: String, model: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+            if (key.isBlank()) {
                 return@withContext Result.failure(
                     IllegalStateException("يرجى إدخال مفتاح API من إعدادات الكيبورد.")
                 )
@@ -40,9 +48,12 @@ class AiProvider(private val prefs: SecurePrefs) {
             }
 
             // §9: التحقق من HTTPS قبل بناء الطلب
-            val baseError = SecurePrefs.validateBaseUrl(prefs.baseUrl)
-            if (baseError != null) {
-                return@withContext Result.failure(IllegalStateException(baseError))
+            val endpoint = ChatEndpoint.resolve(url) ?: return@withContext Result.failure(
+                IllegalArgumentException("أدخل عنوان HTTPS صالحاً للخادم.")
+            )
+            val modelId = ChatEndpoint.model(model)
+            if (modelId.isBlank() || modelId.any { it.isWhitespace() }) {
+                return@withContext Result.failure(IllegalArgumentException("تحقق من اسم النموذج."))
             }
 
             // §9: سقف لحجم النص المُرسل
@@ -57,14 +68,14 @@ class AiProvider(private val prefs: SecurePrefs) {
                 }
 
                 val payload = JSONObject().apply {
-                    put("model", prefs.modelName)
+                    put("model", modelId)
                     put("messages", messages)
                     put("temperature", 0.3)
                 }
 
                 val request = Request.Builder()
-                    .url("${prefs.baseUrl}/chat/completions")
-                    .addHeader("Authorization", "Bearer ${prefs.apiKey}")
+                    .url(endpoint)
+                    .addHeader("Authorization", "Bearer $key")
                     .addHeader("Content-Type", "application/json")
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()
@@ -82,7 +93,7 @@ class AiProvider(private val prefs: SecurePrefs) {
                             .getJSONArray("choices")
                             .getJSONObject(0)
                             .getJSONObject("message")
-                            .getString("content")
+                            .get("content").let { it as String }
                             .trim()
                     } catch (parseError: Exception) {
                         // §9: استجابة غير مطابقة للمخطط

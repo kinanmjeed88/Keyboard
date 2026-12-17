@@ -3,6 +3,65 @@
 <merge xmlns:android="http://schemas.android.com/apk/res/android">
 
     <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layoutDirection="ltr"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/tool_edit"
+            style="@style/KeyboardTool"
+            android:contentDescription="تحرير النص"
+            android:src="@drawable/ic_kb_edit" />
+
+        <ImageButton
+            android:id="@+id/tool_emoji"
+            style="@style/KeyboardTool"
+            android:contentDescription="الوجوه التعبيرية"
+            android:src="@drawable/ic_kb_emoji" />
+
+        <ImageButton
+            android:id="@+id/tool_voice"
+            style="@style/KeyboardTool"
+            android:contentDescription="إملاء صوتي"
+            android:src="@drawable/ic_kb_voice" />
+
+        <ImageButton
+            android:id="@+id/tool_copy"
+            style="@style/KeyboardTool"
+            android:contentDescription="نسخ"
+            android:src="@drawable/ic_kb_copy" />
+
+        <ImageButton
+            android:id="@+id/tool_language"
+            style="@style/KeyboardTool"
+            android:contentDescription="تبديل اللغة"
+            android:src="@drawable/ic_kb_language" />
+
+        <ImageButton
+            android:id="@+id/tool_paste"
+            style="@style/KeyboardTool"
+            android:contentDescription="لصق"
+            android:src="@drawable/ic_kb_paste" />
+
+        <ImageButton
+            android:id="@+id/tool_proof"
+            style="@style/KeyboardTool"
+            android:contentDescription="تدقيق النص"
+            android:src="@drawable/ic_kb_proof" />
+
+        <TextView
+            android:id="@+id/ai_tools_button"
+            style="@style/KeyboardTool"
+            android:gravity="center"
+            android:contentDescription="@string/ai_tools"
+            android:text="AI"
+            android:textColor="#FFFFFFFF"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/suggestions_row"
         android:layout_width="match_parent"
         android:layout_height="48dp"
@@ -27,20 +86,6 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal" />
         </HorizontalScrollView>
-
-        <TextView
-            android:id="@+id/ai_tools_button"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginStart="4dp"
-            android:background="@drawable/bg_ai_button"
-            android:gravity="center"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:text="@string/ai_tools"
-            android:textColor="@color/ai_button_label"
-            android:textSize="13sp"
-            android:textStyle="bold" />
 
         <!-- حالة الرسائل/التقدم (يحل محل الرقاقات داخل الارتفاع الثابت) -->
         <TextView

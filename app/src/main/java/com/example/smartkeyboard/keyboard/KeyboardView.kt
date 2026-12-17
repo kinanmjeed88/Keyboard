@@ -48,7 +48,7 @@ class KeyboardView @JvmOverloads constructor(
     var onAction: ((KeyboardAction) -> Unit)? = null
 
     /** الارتفاع الجديد بالـ dp أثناء/بعد السحب (180–420) */
-    var onHeightDrag: ((Int) -> Unit)? = null
+    var onHeightDrag: ((Int, Boolean) -> Unit)? = null
 
     var language: String = Layouts.LANG_AR
         set(value) {
@@ -108,11 +108,17 @@ class KeyboardView @JvmOverloads constructor(
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT
     }
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = resources.displayMetrics.density
+        color = 0x99000000.toInt()
+    }
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     // ——— حالة اللمس ———
     private var pressed: PlacedKey? = null
     private var draggingHeight = false
+    private var startHeightPx = 0
     private var dragStartY = 0f
     private var spaceDownX = 0f
     private var spaceSwiped = false
@@ -199,7 +205,7 @@ class KeyboardView @JvmOverloads constructor(
         val rowsTop = handleHeight + padV
         val rowsBottom = h - padV
         val rowHeight = (rowsBottom - rowsTop) / rows.size
-        val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        // Layouts specifies physical left-to-right positions independently of text direction.
 
         val result = ArrayList<PlacedKey>(rows.sumOf { it.size })
         for ((rowIndex, row) in rows.withIndex()) {
@@ -209,7 +215,7 @@ class KeyboardView @JvmOverloads constructor(
             var cumulative = 0f
             for (key in row) {
                 val cellW = usable * key.weight / totalWeight
-                val cellLeft = if (rtl) w - padH - cumulative - cellW else padH + cumulative
+                val cellLeft = padH + cumulative
                 cumulative += cellW
                 val cell = RectF(cellLeft, rowTop, cellLeft + cellW, rowTop + rowHeight)
                 val visual = RectF(
@@ -253,16 +259,21 @@ class KeyboardView @JvmOverloads constructor(
                 isPressed -> colors.keyPressed
                 else -> colors.keyBg
             }
-            canvas.drawRoundRect(r, radius, radius, paint)
+            if (!k.isSpecial || isPressed) {
+                canvas.drawRoundRect(r, radius, radius, paint)
+                canvas.drawRoundRect(r, radius, radius, outline)
+            }
 
             textPaint.color = when {
-                k.isAccent -> colors.accentLabel
+                k.isAccent && isPressed -> colors.accentLabel
                 k.isSpecial -> colors.specialLabel
                 else -> colors.label
             }
             val base = min(r.height() * 0.50f, r.width() * 0.62f)
             val size = if (k.label.length > 2) base * 0.70f else base
             textPaint.textSize = size.coerceAtLeast(9f * density)
+            val measured = textPaint.measureText(k.label)
+            if (measured > r.width() * 0.9f) textPaint.textSize *= r.width() * 0.9f / measured
             val textY = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
             canvas.drawText(k.label, r.centerX(), textY, textPaint)
         }
@@ -278,7 +289,8 @@ class KeyboardView @JvmOverloads constructor(
                 // منطقة المقبض العلوي: سحب تعديل الارتفاع (§3.7)
                 if (event.y <= handleHeight) {
                     draggingHeight = true
-                    dragStartY = event.y
+                    dragStartY = event.rawY
+                    startHeightPx = height
                     lastDragDp = (height / density).roundToInt()
                     return true
                 }
@@ -302,11 +314,11 @@ class KeyboardView @JvmOverloads constructor(
 
             MotionEvent.ACTION_MOVE -> {
                 if (draggingHeight) {
-                    val dy = event.y - dragStartY
-                    val newDp = (lastDragDp + dy / density).roundToInt().coerceIn(180, 420)
+                    val dy = dragStartY - event.rawY
+                    val newDp = ((startHeightPx + dy) / density).roundToInt().coerceIn(180, 420)
                     if (newDp != lastDragDp) {
                         lastDragDp = newDp
-                        onHeightDrag?.invoke(newDp)
+                        onHeightDrag?.invoke(newDp, false)
                     }
                     return true
                 }
@@ -344,7 +356,7 @@ class KeyboardView @JvmOverloads constructor(
             MotionEvent.ACTION_UP -> {
                 if (draggingHeight) {
                     draggingHeight = false
-                    onHeightDrag?.invoke(lastDragDp)
+                    onHeightDrag?.invoke(lastDragDp, true)
                     return true
                 }
                 cancelKeyCallbacks()
@@ -369,7 +381,10 @@ class KeyboardView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                if (draggingHeight) draggingHeight = false
+                if (draggingHeight) {
+                    draggingHeight = false
+                    onHeightDrag?.invoke(lastDragDp, true)
+                }
                 cancelKeyCallbacks()
                 pressed = null
                 invalidate()
