@@ -1,9 +1,12 @@
+import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    // مُحوِّل Compose الخاص بـ Kotlin 2.x (البديل الحديث لـ kotlinCompilerExtensionVersion)
+    // مُحوِّل Compose الخاص بـ Kotlin 2.x (بديل kotlinCompilerExtensionVersion المتقادم)
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
+    // لا يُطبَّق org.jetbrains.kotlin.android هنا: AGP 9 يوفر Kotlin مدمجاً
 }
 
 android {
@@ -48,11 +51,9 @@ android {
     }
 }
 
-// الهدف JVM الحديث المكتمل عبر compilerOptions (بديل kotlinOptions المتقادم)
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-    }
+// هدف JVM عبر امتداد Kotlin المسجَّل من AGP (نفس نمط nowinandroid المرجعي)
+configure<KotlinAndroidProjectExtension> {
+    compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
 }
 
 dependencies {

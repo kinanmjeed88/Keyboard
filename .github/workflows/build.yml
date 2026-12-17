@@ -47,7 +47,7 @@ jobs:
         if: failure()
         run: |
           set +e
-          EXCERPT=$(grep -E "^(FAILURE:|\* What went wrong:|e: file|error: |Caused by:|> Could not|> A problem|What went wrong|Unsupported class file)" build-output.log 2>/dev/null | head -15 | cut -c1-400)
+          EXCERPT=$(grep -E "(FAILURE:|What went wrong|^[[:space:]]*> |e: file|error: |Caused by:|Could not|A problem|Unsupported|not supported|already applied|requires)" build-output.log 2>/dev/null | head -20 | cut -c1-400)
           if [ -z "$EXCERPT" ]; then
             EXCERPT=$(tail -40 build-output.log 2>/dev/null | cut -c1-400)
           fi
