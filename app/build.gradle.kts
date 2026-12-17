@@ -19,6 +19,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -82,4 +83,12 @@ dependencies {
 
     // اختبارات الوحدات (Trie والتطبيع العربي — توصية الوثيقة §9)
     testImplementation("junit:junit:4.13.2")
+
+    // اختبارات الأجهزة: فتح الشاشة فعلياً على محاكي — يفشل بأي تعطل عند
+    // الفتح (نفس سيناريو المستخدم) ويعيد نص الخطأ عبر سجلات CI.
+    androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    androidTestImplementation("androidx.test.ext:junit-ktx:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
