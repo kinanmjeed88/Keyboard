@@ -24,6 +24,7 @@ class KeyboardRegressionTest {
         val endpoint = "$host/v1/chat/completions"
         for (url in listOf(host, "$host/v1/", endpoint)) {
             assertEquals(endpoint, ChatEndpoint.resolve(url))
+            assertEquals("$host/v1/models", ChatEndpoint.models(url))
         }
         assertEquals("meta/llama", ChatEndpoint.model(" meta / llama "))
         assertNull(ChatEndpoint.resolve("http://example.org"))

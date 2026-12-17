@@ -30,6 +30,36 @@ class AiProvider(private val prefs: SecurePrefs) {
     suspend fun run(task: AiTask, inputText: String): Result<String> =
         request(task, inputText, prefs.apiKey, prefs.baseUrl, prefs.modelName)
 
+    suspend fun listModels(key: String, url: String): Result<List<String>> =
+        withContext(Dispatchers.IO) {
+            val endpoint = ChatEndpoint.models(url) ?: return@withContext Result.failure(
+                IllegalArgumentException("أدخل عنوان HTTPS صالحاً للخادم.")
+            )
+            if (key.isBlank()) return@withContext Result.failure(
+                IllegalArgumentException("أدخل مفتاح API أولاً.")
+            )
+            try {
+                val request = Request.Builder().url(endpoint)
+                    .header("Authorization", "Bearer ${key.trim()}").build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val message = if (response.code in listOf(404, 405, 410)) {
+                            "قائمة النماذج غير متاحة. أدخل اسم نموذج المحادثة يدوياً."
+                        } else userFacingHttpError(response.code)
+                        return@withContext Result.failure(IllegalStateException(message))
+                    }
+                    val data = JSONObject(response.body?.string().orEmpty()).getJSONArray("data")
+                    val names = (0 until data.length()).mapNotNull { index ->
+                        (data.optJSONObject(index)?.opt("id") as? String)?.takeIf { it.isNotBlank() }
+                    }.distinct().sorted()
+                    if (names.isEmpty()) Result.failure(IllegalStateException("قائمة النماذج فارغة."))
+                    else Result.success(names)
+                }
+            } catch (e: Exception) {
+                Result.failure(IllegalStateException("تعذّر تحميل النماذج. تحقق من الاتصال أو أدخل الاسم يدوياً."))
+            }
+        }
+
     suspend fun testConnection(key: String, url: String, model: String): Result<String> =
         request(AiTask.Proofread, "Hello.", key, url, model)
 
@@ -120,6 +150,7 @@ class AiProvider(private val prefs: SecurePrefs) {
     private fun userFacingHttpError(code: Int): String = when (code) {
         401, 403 -> "مفتاح API غير صالح أو غير مصرّح به."
         404 -> "عنوان الخادم أو اسم النموذج غير صحيح."
+        410 -> "لم يعد النموذج أو مسار المحادثة متاحاً (410). اختر نموذج محادثة آخر من إعدادات الكيبورد أو تحقق من عنوان الخادم."
         429 -> "تجاوزت حد الاستخدام أو الرصيد المسموح. حاول لاحقاً."
         in 500..599 -> "خادم الذكاء الاصطناعي لا يستجيب حالياً."
         else -> "فشل الاتصال ($code)"
