@@ -1,34 +1,50 @@
 package com.example.smartkeyboard.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,34 +53,65 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.smartkeyboard.R
 import com.example.smartkeyboard.data.AppSettings
 import com.example.smartkeyboard.data.SecurePrefs
 import com.example.smartkeyboard.dictionary.LocalPredictor
+import com.example.smartkeyboard.ime.SmartKeyboardService
 import kotlinx.coroutines.launch
 
+/** حالة تفعيل الكيبورد في إعدادات النظام — تُحدَّث مع كل عودة للمقدمة. */
+private data class ImeSetupState(val isEnabled: Boolean, val isDefault: Boolean)
+
 /**
- * شاشة الإعدادات بـ Jetpack Compose (القرار المعتمد §1):
- * — BYOK: مفتاح API مشفر + عنوان الخادم + اسم النموذج (§5).
- * — الارتفاع، الثيم، صف الأرقام ونسقه (§3.7/3.8/3.12).
- * — إدارة القاموس وحذفه (§3.5).
- * — حالة إذن الميكروفون (§3.11).
+ * شاشة الإعدادات — النشاط الرئيسي في التطبيق (§1).
+ *
+ * تشمل ثلاثة مستويات:
+ * 1) مسار التفعيل: الحالة الحية للكيبورد في النظام + أزرار التفعيل واختيار
+ *    لوحة المفاتيح الافتراضية (المشكلة: عدم ظهور خيار الاختيار سابقاً).
+ * 2) إعدادات BYOK والمظهر والقاموس والصلاحيات (§3/§5).
+ * 3) تصميم Material 3 بتباين متحقق منه (WCAG AA) مع حواف آمنة للحالة والتنقل.
  */
 class SettingsActivity : ComponentActivity() {
 
     private lateinit var secure: SecurePrefs
     private lateinit var settings: AppSettings
 
+    // حالة مقروءة من Settings.Secure — تُحدَّث عند onResume وعند عودة
+    // التركيز (مثلاً بعد إغلاق قائمة تبديل لوحة المفاتيح).
+    private val imeState = mutableStateOf(ImeSetupState(isEnabled = false, isDefault = false))
+    private val micGranted = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         secure = SecurePrefs(this)
         settings = AppSettings(this)
+        enableEdgeToEdge()
+
+        // خلفية النافذة قبل أول إطار من Compose: توحيد اللون حين يفرض
+        // الثيم وضع النظام المعاكس (داكن مفروض على نظام فاتح أو العكس).
+        val systemNight =
+            (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val uiDark = when (settings.themeMode) {
+            "dark" -> true
+            "light" -> false
+            else -> systemNight
+        }
+        if (uiDark != systemNight) {
+            window.setBackgroundDrawableResource(
+                if (uiDark) R.color.window_bg_dark else R.color.window_bg_light
+            )
+        }
 
         val micPermission = registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
+            micGranted.value = granted
             Toast.makeText(
                 this,
                 if (granted) "تم منح إذن الميكروفون." else "تم رفض إذن الميكروفون.",
@@ -72,34 +119,111 @@ class SettingsActivity : ComponentActivity() {
             ).show()
         }
 
+        refreshSystemState()
+
         setContent {
-            val darkMode = when (settings.themeMode) {
+            // حالة الثيم مرفوعة هنا كي يُعاد حساب لون الـ Scheme مباشرةً
+            // عند التغيير — بلا إعادة إنشاء النشاط (تبقى موضعية التمرير محفوظة).
+            var themeMode by remember { mutableStateOf(settings.themeMode) }
+            val darkMode = when (themeMode) {
                 "dark" -> true
                 "light" -> false
-                else -> androidx.compose.foundation.isSystemInDarkTheme()
+                else -> isSystemInDarkTheme()
             }
             MaterialTheme(
-                colorScheme = if (darkMode) darkColorScheme() else lightColorScheme()
+                colorScheme = if (darkMode) AppDarkColorScheme else AppLightColorScheme
             ) {
                 SettingsScreen(
                     secure = secure,
                     settings = settings,
-                    onRequestMic = {
-                        micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    themeMode = themeMode,
+                    onThemeModeChange = { mode ->
+                        settings.themeMode = mode
+                        themeMode = mode
                     },
-                    onThemeChanged = { recreate() }
+                    imeState = imeState.value,
+                    micGranted = micGranted.value,
+                    onRequestMic = { micPermission.launch(Manifest.permission.RECORD_AUDIO) }
                 )
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        refreshSystemState()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // عودة التركيز بعد نوافذ النظام (قائمة تبديل الكيبورد مثلاً)
+        if (hasFocus) refreshSystemState()
+    }
+
+    private fun refreshSystemState() {
+        imeState.value = readImeState()
+        micGranted.value =
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+    }
+
+    /** يقرأ تفعيل الكيبورد ولوحته الافتراضية من Settings.Secure. */
+    private fun readImeState(): ImeSetupState {
+        val component = ComponentName(this, SmartKeyboardService::class.java).flattenToString()
+        val enabledList = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_INPUT_METHODS
+        )
+        val enabled = enabledList?.split(':')?.any { it == component } == true
+        val currentDefault = Settings.Secure.getString(
+            contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD
+        )
+        return ImeSetupState(isEnabled = enabled, isDefault = currentDefault == component)
+    }
 }
 
+/** يفتح صفحة تفعيل لوحات المفاتيح في إعدادات النظام (بديل آمن عند غياب الصفحة). */
+private fun openImeSettings(context: Context) {
+    val primary = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
+    val fallback = Intent(Settings.ACTION_SETTINGS)
+    try {
+        context.startActivity(primary)
+    } catch (e: ActivityNotFoundException) {
+        try {
+            context.startActivity(fallback)
+        } catch (e2: ActivityNotFoundException) {
+            Toast.makeText(
+                context, "تعذّر فتح إعدادات النظام.", Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+}
+
+/** يعرض قائمة تبديل لوحة المفاتيح النظامية لاختيار الكيبورد كافتراضي. */
+private fun showImePicker(context: Context) {
+    if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_INPUT_METHODS)) {
+        openImeSettings(context)
+        return
+    }
+    val imm = context.getSystemService(InputMethodManager::class.java)
+    try {
+        imm?.showInputMethodPicker()
+            ?: openImeSettings(context)
+    } catch (e: Exception) {
+        // بعض الأجهزة تمنع النافذة — الانتقال لصفحة التفعيل بديلاً مشروعاً
+        openImeSettings(context)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsScreen(
     secure: SecurePrefs,
     settings: AppSettings,
-    onRequestMic: () -> Unit,
-    onThemeChanged: () -> Unit
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+    imeState: ImeSetupState,
+    micGranted: Boolean,
+    onRequestMic: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -110,204 +234,360 @@ private fun SettingsScreen(
     var modelName by remember { mutableStateOf(secure.modelName) }
     var keySaved by remember { mutableStateOf(false) }
 
-    var themeMode by remember { mutableStateOf(settings.themeMode) }
     var showNumberRow by remember { mutableStateOf(settings.showNumberRow) }
     var arabicNumerals by remember { mutableStateOf(settings.arabicNumerals) }
     var heightDp by remember {
-        mutableStateOf(settings.let { s ->
-            // الارتفاع الافتراضي للوضع الطولي يُقرأ من التخزين الآمن
-            SecurePrefs(context).getKeyboardHeightDp(
+        mutableStateOf(
+            secure.getKeyboardHeightDp(
                 android.content.res.Configuration.ORIENTATION_PORTRAIT
             ).toFloat()
-        })
+        )
     }
     var wordCount by remember { mutableStateOf<Int?>(null) }
+    var testText by remember { mutableStateOf("") }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-    ) {
-        Text("إعدادات الكيبورد الذكي", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(8.dp))
+    // تحميل عدّ الكلمات تلقائياً عند فتح الشاشة
+    LaunchedEffect(Unit) { wordCount = predictor.wordCount() }
 
-        // ——— قسم BYOK (§5) ———
-        SectionTitle("مفتاح الذكاء الاصطناعي (BYOK)")
-        Text(
-            "يُخزَّن المفتاح محلياً بشكل مشفر عبر Android Keystore، " +
-                "ولا يُرسل أي نص إلى الإنترنت إلا بعد ضغطك الصريح على إجراء.",
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = apiKey,
-            onValueChange = { apiKey = it; keySaved = false },
-            label = { Text("مفتاح API") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = baseUrl,
-            onValueChange = { baseUrl = it; keySaved = false },
-            label = { Text("عنوان الخادم (HTTPS)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = modelName,
-            onValueChange = { modelName = it; keySaved = false },
-            label = { Text("اسم النموذج") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = {
-                val error = SecurePrefs.validateBaseUrl(baseUrl)
-                if (error != null) {
-                    Toast.makeText(context, error, Toast.LENGTH_LONG).show()
-                    return@Button
-                }
-                secure.apiKey = apiKey
-                secure.baseUrl = baseUrl
-                secure.modelName = modelName
-                keySaved = true
-            }) { Text("حفظ") }
-            if (keySaved) {
-                Spacer(Modifier.width(12.dp))
-                Text("✓ تم الحفظ بأمان", color = MaterialTheme.colorScheme.primary)
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-        HorizontalDivider()
-        Spacer(Modifier.height(16.dp))
-
-        // ——— المظهر وسلوك الكيبورد ———
-        SectionTitle("المظهر ولوحة المفاتيح")
-
-        Text("وضع الألوان", fontSize = 14.sp)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            listOf("auto" to "تلقائي", "light" to "فاتح", "dark" to "داكن").forEach { (mode, label) ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = themeMode == mode,
-                        onClick = {
-                            themeMode = mode
-                            settings.themeMode = mode
-                            onThemeChanged()
-                        }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        "إعدادات الكيبورد الذكي",
+                        fontWeight = FontWeight.SemiBold
                     )
-                    Text(label, fontSize = 14.sp)
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                )
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // ————————————— 1) مسار تفعيل الكيبورد —————————————
+            SetupSection(imeState = imeState, testText = testText, onTestTextChange = { testText = it })
+
+            // ————————————— 2) BYOK (§5) —————————————
+            SectionCard(title = "مفتاح الذكاء الاصطناعي (BYOK)") {
+                Text(
+                    "يُخزَّن المفتاح محلياً بشكل مشفر عبر Android Keystore، " +
+                        "ولا يُرسَل أي نص إلى الإنترنت إلا بعد ضغطك الصريح على إجراء.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it; keySaved = false },
+                    label = { Text("مفتاح API") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it; keySaved = false },
+                    label = { Text("عنوان الخادم (HTTPS)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = modelName,
+                    onValueChange = { modelName = it; keySaved = false },
+                    label = { Text("اسم النموذج") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = {
+                        val error = SecurePrefs.validateBaseUrl(baseUrl)
+                        if (error != null) {
+                            Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+                        secure.apiKey = apiKey
+                        secure.baseUrl = baseUrl
+                        secure.modelName = modelName
+                        keySaved = true
+                    }) { Text("حفظ") }
+                    if (keySaved) {
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            "✓ تم الحفظ بأمان",
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
-        }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("إظهار صف الأرقام الثابت", modifier = Modifier.weight(1f), fontSize = 14.sp)
-            Switch(
-                checked = showNumberRow,
-                onCheckedChange = {
-                    showNumberRow = it
-                    settings.showNumberRow = it
-                }
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "أرقام عربية (١٢٣) بدل (123)",
-                modifier = Modifier.weight(1f),
-                fontSize = 14.sp
-            )
-            Switch(
-                checked = arabicNumerals,
-                onCheckedChange = {
-                    arabicNumerals = it
-                    settings.arabicNumerals = it
-                }
-            )
-        }
-
-        Text(
-            "ارتفاع الكيبورد: ${heightDp.toInt()}dp (180–420)",
-            fontSize = 14.sp
-        )
-        Slider(
-            value = heightDp,
-            onValueChange = { heightDp = it },
-            onValueChangeFinished = {
-                SecurePrefs(context).setKeyboardHeightDp(
-                    android.content.res.Configuration.ORIENTATION_PORTRAIT,
-                    heightDp.toInt()
+            // ————————————— 3) المظهر وسلوك الكيبورد —————————————
+            SectionCard(title = "المظهر ولوحة المفاتيح") {
+                Text(
+                    "وضع الألوان",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-            },
-            valueRange = 180f..420f
-        )
-
-        Spacer(Modifier.height(16.dp))
-        HorizontalDivider()
-        Spacer(Modifier.height(16.dp))
-
-        // ——— القاموس المحلي (§3.5) ———
-        SectionTitle("القاموس المحلي والتنبؤ")
-        Text(
-            if (wordCount == null) "الكلمات المتعلَّمة محلياً لا تغادر جهازك."
-            else "عدد الكلمات في القاموس: $wordCount",
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(8.dp))
-        Row {
-            OutlinedButton(onClick = {
-                scope.launch {
-                    wordCount = predictor.wordCount()
+                val themeOptions = listOf(
+                    "auto" to "تلقائي",
+                    "light" to "فاتح",
+                    "dark" to "داكن"
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    themeOptions.forEachIndexed { index, (mode, label) ->
+                        SegmentedButton(
+                            selected = themeMode == mode,
+                            onClick = { onThemeModeChange(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index, count = themeOptions.size
+                            ),
+                            label = {
+                                Text(label, fontSize = 13.sp, maxLines = 1)
+                            }
+                        )
+                    }
                 }
-            }) { Text("تحديث العدد") }
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = {
-                scope.launch {
-                    predictor.clearDictionary()
-                    wordCount = 0
-                    Toast.makeText(context, "تم حذف القاموس الشخصي.", Toast.LENGTH_SHORT).show()
+
+                SettingsSwitchRow(
+                    label = "إظهار صف الأرقام الثابت",
+                    checked = showNumberRow,
+                    onCheckedChange = {
+                        showNumberRow = it
+                        settings.showNumberRow = it
+                    }
+                )
+                SettingsSwitchRow(
+                    label = "أرقام عربية (١٢٣) بدل (123)",
+                    checked = arabicNumerals,
+                    onCheckedChange = {
+                        arabicNumerals = it
+                        settings.arabicNumerals = it
+                    }
+                )
+
+                Text(
+                    "ارتفاع الكيبورد: ${heightDp.toInt()}dp (180–420)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Slider(
+                    value = heightDp,
+                    onValueChange = { heightDp = it },
+                    onValueChangeFinished = {
+                        secure.setKeyboardHeightDp(
+                            android.content.res.Configuration.ORIENTATION_PORTRAIT,
+                            heightDp.toInt()
+                        )
+                    },
+                    valueRange = 180f..420f,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // ————————————— 4) القاموس المحلي (§3.5) —————————————
+            SectionCard(title = "القاموس المحلي والتنبؤ") {
+                Text(
+                    when (wordCount) {
+                        null -> "جارٍ حساب الكلمات…"
+                        0 -> "القاموس فارغ — ستُضاف الكلمات تلقائياً أثناء الكتابة."
+                        else -> "عدد الكلمات في القاموس: $wordCount"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        scope.launch { wordCount = predictor.wordCount() }
+                    }) { Text("تحديث العدّاد") }
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            predictor.clearDictionary()
+                            wordCount = 0
+                            Toast.makeText(
+                                context, "تم حذف القاموس الشخصي.", Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }) { Text("حذف القاموس") }
                 }
-            }) { Text("حذف القاموس") }
+                Text(
+                    "الكلمات المتعلَّمة محلياً لا تغادر جهازك.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // ————————————— 5) الصلاحيات (§3.11) —————————————
+            SectionCard(title = "الصلاحيات") {
+                StatusRow(
+                    ok = micGranted,
+                    okText = "إذن الميكروفون: ممنوح",
+                    badText = "إذن الميكروفون: مطلوب للكتابة بالصوت"
+                )
+                if (!micGranted) {
+                    Button(onClick = onRequestMic) { Text("منح إذن الميكروفون") }
+                }
+            }
+
+            // ————————————— 6) الخصوصية —————————————
+            SectionCard(title = "الخصوصية والأمان") {
+                Text(
+                    "لا تُرسَل النصوص أو الحافظة إلى الإنترنت إلا بإجراء مباشر منك، " +
+                        "ولا تُسجَّل المفاتيح أو النصوص في سجلات النظام.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
-
-        Spacer(Modifier.height(16.dp))
-        HorizontalDivider()
-        Spacer(Modifier.height(16.dp))
-
-        // ——— الصلاحيات (§3.11) ———
-        SectionTitle("الصلاحيات")
-        val hasMic = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        Text(
-            if (hasMic) "إذن الميكروفون: ممنوح ✓" else "إذن الميكروفون: مطلوب للكتابة بالصوت",
-            fontSize = 14.sp
-        )
-        Spacer(Modifier.height(8.dp))
-        if (!hasMic) {
-            Button(onClick = onRequestMic) { Text("منح إذن الميكروفون") }
-        }
-
-        Spacer(Modifier.height(24.dp))
-        Text(
-            "الأمان والخصوصية: لا تُرسل النصوص أو الحافظة إلى الإنترنت إلا بإجراء مباشر منك، " +
-                "ولا تُسجَّل المفاتيح أو النصوص في سجلات النظام.",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(24.dp))
     }
 }
 
+/** بطاقة قسم موحّدة: سطح محايد + عنوان واضح + تباعد داخلي منتظم. */
 @Composable
-private fun SectionTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleMedium)
-    Spacer(Modifier.height(6.dp))
+private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            content()
+        }
+    }
+}
+
+/** قسم التفعيل: الحالة الحية + زرا التفعيل والاختيار + حقل تجربة فوري. */
+@Composable
+private fun SetupSection(
+    imeState: ImeSetupState,
+    testText: String,
+    onTestTextChange: (String) -> Unit
+) {
+    val context = LocalContext.current
+    SectionCard(title = "إعداد الكيبورد") {
+        StatusRow(
+            ok = imeState.isEnabled,
+            okText = "الكيبورد مفعّل في النظام",
+            badText = "الكيبورد غير مفعّل بعد"
+        )
+        StatusRow(
+            ok = imeState.isDefault,
+            okText = "الكيبورد هو لوحة المفاتيح الافتراضية",
+            badText = "الكيبورد ليس الافتراضي حالياً"
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = { openImeSettings(context) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("تفعيل الكيبورد", maxLines = 1, fontSize = 14.sp)
+            }
+            OutlinedButton(
+                onClick = { showImePicker(context) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    "اختيار كلوحة افتراضية",
+                    maxLines = 1,
+                    fontSize = 13.sp
+                )
+            }
+        }
+
+        Text(
+            when {
+                !imeState.isEnabled ->
+                    "اضغط «تفعيل الكيبورد» ثم فعّل «الكيبورد الذكي» من قائمة النظام، " +
+                        "وسيعود لك هنا تحديث الحالة تلقائياً."
+                !imeState.isDefault ->
+                    "ممتاز — الآن اضغط «اختيار كلوحة افتراضية» واختر «الكيبورد الذكي»."
+                else -> "كل شيء جاهز — اكتب في أي تطبيق لتجربة الكيبورد."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        OutlinedTextField(
+            value = testText,
+            onValueChange = onTestTextChange,
+            label = { Text("جرّب الكتابة هنا") },
+            placeholder = { Text("اكتب أي شيء للتأكد من عمل الكيبورد") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+/** صف حالة بنج/خطأ بأيقونة نصية ولون من نمط الثيم (تباين مضمون). */
+@Composable
+private fun StatusRow(ok: Boolean, okText: String, badText: String) {
+    val color = if (ok) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.error
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            if (ok) "✓" else "✗",
+            color = color,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp
+        )
+        Text(
+            if (ok) okText else badText,
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.bodyMedium
+        )
+    }
+}
+
+/** صف مفتاح إظهار/إخفاء بتباعد منتظم. */
+@Composable
+private fun SettingsSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
 }
