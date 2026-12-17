@@ -96,7 +96,7 @@ object Layouts {
 
         // صف الأرقام الثابت أعلى الحروف (§3.12)
         if (showNumberRow) {
-            val digits = if (lang == LANG_AR && arabicNumerals) arDigits() else enDigits()
+            val digits = if (arabicNumerals) arDigits() else enDigits()
             rows += digits.mapIndexed { i, d ->
                 KeyDef(
                     id = "num_$i",
@@ -125,7 +125,7 @@ object Layouts {
                 AR_ROW1.map { charKey(it, arSecondaries(it)) },
                 AR_ROW2.map { charKey(it, arSecondaries(it)) },
                 AR_ROW3.map { charKey(it, arSecondaries(it)) } +
-                    KeyDef("backspace", "⌫", Kind.BACKSPACE, weight = 1.6f, isSpecial = true)
+                    KeyDef("backspace", "⌫", Kind.BACKSPACE, weight = 1.78f, isSpecial = true)
             )
         } else {
             listOf(
@@ -137,7 +137,7 @@ object Layouts {
                         weight = 1.6f, isSpecial = true
                     )
                 ) + EN_ROW3.map { charKey(if (shift) it.uppercase() else it) } +
-                    KeyDef("backspace", "⌫", Kind.BACKSPACE, weight = 1.6f, isSpecial = true)
+                    KeyDef("backspace", "⌫", Kind.BACKSPACE, weight = 1.78f, isSpecial = true)
             )
         }
     }
@@ -157,7 +157,7 @@ object Layouts {
             row1.map { charKey(it) },
             row2.map { charKey(it) },
             row3.map { charKey(it) } +
-                KeyDef("backspace", "⌫", Kind.BACKSPACE, weight = 1.6f, isSpecial = true)
+                KeyDef("backspace", "⌫", Kind.BACKSPACE, weight = 1.78f, isSpecial = true)
         )
     }
 
@@ -170,18 +170,12 @@ object Layouts {
         val comma = if (lang == LANG_AR) "،" else ","
         val spaceLabel = if (lang == LANG_AR) "العربية" else "English"
         return listOf(
-            KeyDef("page", pageLabel, Kind.SWITCH_PAGE, weight = 1.4f, isSpecial = true),
-            KeyDef("comma", comma, output = comma, weight = 1.1f),
-            KeyDef("space", spaceLabel, Kind.SPACE, output = " ", weight = 5f),
-            KeyDef("period", ".", output = ".", weight = 1.1f),
-            KeyDef(
-                "lang",
-                "🌐",
-                Kind.SWITCH_LANGUAGE, weight = 1.4f, isSpecial = true
-            ),
-            KeyDef("emoji", "☺", Kind.EMOJI, weight = 1.3f, isSpecial = true),
-            KeyDef("mic", "🎤", Kind.MIC, weight = 1.3f, isSpecial = true),
-            KeyDef("enter", "→", Kind.ENTER, weight = 1.6f, isSpecial = true, isAccent = true)
+            KeyDef("page", if (pageLetters) "$pageLabel؟" else pageLabel, Kind.SWITCH_PAGE, weight = 1.5f),
+            KeyDef("comma", comma),
+            KeyDef("lang", "◎", Kind.SWITCH_LANGUAGE, weight = 1.2f),
+            KeyDef("space", spaceLabel, Kind.SPACE, output = " ", weight = 4f),
+            KeyDef("period", "."),
+            KeyDef("enter", "✓", Kind.ENTER, weight = 1.5f)
         )
     }
 }

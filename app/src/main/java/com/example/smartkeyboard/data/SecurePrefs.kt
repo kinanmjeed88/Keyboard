@@ -24,6 +24,14 @@ class SecurePrefs(context: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
     )
 
+    var historyEnabled: Boolean
+        get() = prefs.getBoolean("history_enabled", false)
+        set(value) = prefs.edit().putBoolean("history_enabled", value).apply()
+
+    var clipData: String
+        get() = prefs.getString("clip_data", "[]") ?: "[]"
+        set(value) = prefs.edit().putString("clip_data", value).apply()
+
     fun saveConnection(key: String, url: String, model: String) {
         prefs.edit().putString("api_key", key).putString("base_url", url)
             .putString("model_name", model).apply()

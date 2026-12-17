@@ -327,6 +327,9 @@ private fun SettingsScreen(
                     onValueChange = { apiKey = it; keySaved = false },
                     label = { Text("مفتاح API") },
                     singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
+                    ),
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -387,7 +390,7 @@ private fun SettingsScreen(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(enabled = !testing && !loadingModels, onClick = {
-                        val key = apiKey.trim()
+                        val key = ChatEndpoint.token(apiKey)
                         val url = baseUrl.trim().trimEnd('/')
                         val model = ChatEndpoint.model(modelName)
                         connectionError = null

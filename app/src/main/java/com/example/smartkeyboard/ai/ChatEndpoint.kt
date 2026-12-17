@@ -3,6 +3,11 @@ package com.example.smartkeyboard.ai
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal object ChatEndpoint {
+    fun token(value: String): String = value.trim()
+        .replace(Regex("""(?i)^Bearer\s+"""), "")
+        .filterNot { it in "\u200e\u200f\u200b\ufeff" }
+        .trim()
+
     fun model(value: String) = value.trim().replace(Regex("""\s*/\s*"""), "/")
 
     fun models(value: String): String? = resolve(value)?.let {

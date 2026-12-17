@@ -42,7 +42,7 @@
         <ImageButton
             android:id="@+id/tool_paste"
             style="@style/KeyboardTool"
-            android:contentDescription="لصق"
+            android:contentDescription="الحافظة، ضغط مطوّل للصق"
             android:src="@drawable/ic_kb_paste" />
 
         <ImageButton

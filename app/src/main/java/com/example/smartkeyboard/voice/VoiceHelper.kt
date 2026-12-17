@@ -49,6 +49,7 @@ class VoiceHelper(
             }
             r.setRecognitionListener(object : RecognitionListener {
                 override fun onResults(results: Bundle?) {
+                    if (recognizer !== r || !listening) return
                     listening = false
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim().orEmpty()
@@ -57,6 +58,7 @@ class VoiceHelper(
                 }
 
                 override fun onError(error: Int) {
+                    if (recognizer !== r || !listening) return
                     listening = false
                     listener.onVoiceError(errorCode(error))
                 }
@@ -65,7 +67,7 @@ class VoiceHelper(
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() { listening = false }
+                override fun onEndOfSpeech() {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
                 override fun onPartialResults(partialResults: Bundle?) {}
             })
@@ -87,7 +89,12 @@ class VoiceHelper(
         else -> "error_no_recognition"
     }
 
+    fun stop() {
+        if (listening) recognizer?.stopListening()
+    }
+
     fun destroy() {
+        listening = false
         try {
             recognizer?.cancel()
             recognizer?.destroy()

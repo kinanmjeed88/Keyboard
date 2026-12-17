@@ -79,7 +79,7 @@ class SuggestionToolbar @JvmOverloads constructor(
         suggestionsScroll.visibility = VISIBLE
         chipContainer.removeAllViews()
 
-        if (clipboardChipVisible) {
+        if (clipboardChipVisible && lastSuggestions.isEmpty()) {
             chipContainer.addView(
                 buildChip(
                     context.getString(R.string.clipboard_reply_chip),
@@ -88,7 +88,10 @@ class SuggestionToolbar @JvmOverloads constructor(
             )
         }
         for (s in lastSuggestions.take(MAX_SUGGESTIONS)) {
-            chipContainer.addView(buildChip(s, R.drawable.bg_chip) { onSuggestionSelected?.invoke(s) })
+            val suggestion = buildChip(s, R.drawable.bg_chip) { onSuggestionSelected?.invoke(s) }
+            suggestion.background = null
+            suggestion.textSize = 18f
+            chipContainer.addView(suggestion, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
     }
 
@@ -233,7 +236,7 @@ class SuggestionToolbar @JvmOverloads constructor(
     }
 
     companion object {
-        private const val MAX_SUGGESTIONS = 4
+        private const val MAX_SUGGESTIONS = 3
     }
 }
 
