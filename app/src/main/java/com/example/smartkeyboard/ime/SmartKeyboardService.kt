@@ -51,6 +51,7 @@ class SmartKeyboardService : InputMethodService() {
     private lateinit var appSettings: AppSettings
     private lateinit var aiProvider: AiProvider
     private lateinit var predictor: LocalPredictor
+    private var voicePanel: View? = null
     private var voiceHelper: VoiceHelper? = null
 
     private var toolbar: SuggestionToolbar? = null
@@ -108,11 +109,12 @@ class SmartKeyboardService : InputMethodService() {
         predictor = LocalPredictor(this)
         voiceHelper = VoiceHelper(this, object : VoiceHelper.Listener {
             override fun onVoiceResult(text: String) {
-                toolbar?.clearMessage()
-                currentInputConnection?.commitText(text, 1)
+                closeVoice()
+                if (!isSensitiveField) currentInputConnection?.commitText(text, 1)
             }
 
             override fun onVoiceError(messageKey: String) {
+                closeVoice()
                 val msg = when (messageKey) {
                     "error_mic_denied" -> getString(R.string.error_mic_denied)
                     "no_match" -> getString(R.string.error_no_recognition)
@@ -137,6 +139,7 @@ class SmartKeyboardService : InputMethodService() {
         val card: AiPreviewCard = view.findViewById(R.id.preview_card)
 
         closeClips()
+        closeVoice()
         toolbar = tb
         keyboard = kv
         keyboardContainer = cont
@@ -289,7 +292,7 @@ class SmartKeyboardService : InputMethodService() {
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
         closeClips()
-        voiceHelper?.destroy()
+        closeVoice()
         isSensitiveField = InputHelper.isSensitiveField(info)
         pendingUndo = null
         currentTarget = null
@@ -347,13 +350,13 @@ class SmartKeyboardService : InputMethodService() {
     override fun onWindowHidden() {
         closeClips()
         super.onWindowHidden()
-        voiceHelper?.destroy()
+        closeVoice()
     }
 
     override fun onDestroy() {
         clipboard.removePrimaryClipChangedListener(clipListener)
         serviceScope.cancel()
-        voiceHelper?.destroy()
+        closeVoice()
         super.onDestroy()
     }
 
@@ -439,6 +442,7 @@ class SmartKeyboardService : InputMethodService() {
 
     private fun setEmojiVisible(visible: Boolean) {
         closeClips()
+        closeVoice()
         emojiVisible = visible
         keyboard?.visibility = if (visible) View.GONE else View.VISIBLE
         emojiPicker?.visibility = if (visible) View.VISIBLE else View.GONE
@@ -446,7 +450,30 @@ class SmartKeyboardService : InputMethodService() {
 
     // ————————————————— الصوت (§3.11) —————————————————
 
+    private fun closeVoice() {
+        voiceHelper?.destroy()
+        voicePanel?.let { keyboardContainer?.removeView(it) }
+        voicePanel = null
+    }
+
+    private fun showVoicePanel() {
+        val container = keyboardContainer ?: return
+        val panel = android.view.LayoutInflater.from(container.context)
+            .inflate(R.layout.voice_panel, container, false)
+        panel.findViewById<View>(R.id.voice_close).setOnClickListener { closeVoice() }
+        panel.findViewById<View>(R.id.voice_stop).setOnClickListener { voiceHelper?.stop() }
+        panel.findViewById<View>(R.id.voice_delete).setOnClickListener { doBackspace() }
+        panel.findViewById<View>(R.id.voice_options).setOnClickListener {
+            closeVoice()
+            startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        container.addView(panel)
+        voicePanel = panel
+    }
+
     private fun startVoiceInput() {
+        if (voicePanel != null) { closeVoice(); return }
         if (isSensitiveField) {
             toolbar?.showMessage(getString(R.string.error_sensitive_field), isError = true)
             return
@@ -481,7 +508,7 @@ class SmartKeyboardService : InputMethodService() {
             toolbar?.showMessage(getString(R.string.error_no_recognition), isError = true)
             return
         }
-        toolbar?.showMessage(getString(R.string.mic_listening), autoHideMs = 0)
+        showVoicePanel()
         helper.startListening(if (currentLang == Layouts.LANG_AR) "ar" else "en-US")
     }
 

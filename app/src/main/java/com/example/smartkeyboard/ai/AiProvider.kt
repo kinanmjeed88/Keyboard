@@ -36,12 +36,12 @@ class AiProvider(private val prefs: SecurePrefs) {
             val endpoint = ChatEndpoint.models(url) ?: return@withContext Result.failure(
                 IllegalArgumentException("أدخل عنوان HTTPS صالحاً للخادم.")
             )
-            if (key.isBlank()) return@withContext Result.failure(
+            if (ChatEndpoint.token(key).isBlank()) return@withContext Result.failure(
                 IllegalArgumentException("أدخل مفتاح API أولاً.")
             )
             try {
                 val request = Request.Builder().url(endpoint)
-                    .header("Authorization", "Bearer ${key.trim()}").build()
+                    .header("Authorization", "Bearer ${ChatEndpoint.token(key)}").build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         val message = if (response.code in listOf(404, 405, 410)) {
@@ -67,7 +67,7 @@ class AiProvider(private val prefs: SecurePrefs) {
     private suspend fun request(
         task: AiTask, inputText: String, key: String, url: String, model: String
     ): Result<String> = withContext(Dispatchers.IO) {
-            if (key.isBlank()) {
+            if (ChatEndpoint.token(key).isBlank()) {
                 return@withContext Result.failure(
                     IllegalStateException("يرجى إدخال مفتاح API من إعدادات الكيبورد.")
                 )
@@ -106,7 +106,7 @@ class AiProvider(private val prefs: SecurePrefs) {
 
                 val request = Request.Builder()
                     .url(endpoint)
-                    .addHeader("Authorization", "Bearer $key")
+                    .addHeader("Authorization", "Bearer ${ChatEndpoint.token(key)}")
                     .addHeader("Content-Type", "application/json")
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()

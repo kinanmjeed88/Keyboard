@@ -25,6 +25,7 @@ internal class ClipPanel(
 
     init {
         orientation = VERTICAL
+        isClickable = true
         layoutDirection = View.LAYOUT_DIRECTION_RTL
         setBackgroundColor(context.getColor(R.color.kb_background))
         addView(ScrollView(context).apply { addView(body) }, LayoutParams(-1, 0, 1f))

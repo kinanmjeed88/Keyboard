@@ -22,6 +22,7 @@ class KeyboardRegressionTest {
     }
 
     @Test fun chatConfiguration() {
+        assertEquals("test-token", ChatEndpoint.token(" Bearer test-token\u200f "))
         val host = "https://integrate.api.nvidia.com"
         val endpoint = "$host/v1/chat/completions"
         for (url in listOf(host, "$host/v1/", endpoint)) {

@@ -89,6 +89,10 @@ class VoiceHelper(
         else -> "error_no_recognition"
     }
 
+    fun stop() {
+        if (listening) recognizer?.stopListening()
+    }
+
     fun destroy() {
         listening = false
         try {

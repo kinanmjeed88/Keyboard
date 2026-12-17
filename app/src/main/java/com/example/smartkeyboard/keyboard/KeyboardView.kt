@@ -238,14 +238,10 @@ class KeyboardView @JvmOverloads constructor(
         canvas.drawColor(colors.background)
 
         // مقبض سحب الارتفاع (§3.7)
-        val handleHalfW = 20f * density
-        val handleTop = 4f * density
-        val handleBottom = handleTop + 4f * density
-        handlePaint.color = colors.handle
-        canvas.drawRoundRect(
-            RectF(width / 2f - handleHalfW, handleTop, width / 2f + handleHalfW, handleBottom),
-            2f * density, 2f * density, handlePaint
-        )
+        handlePaint.color = colors.label
+        for (i in -1..1) {
+            canvas.drawCircle(width / 2f + i * 8f * density, handleHeight / 2f, 2f * density, handlePaint)
+        }
 
         val radius = 7f * density
         for (pk in placed) {
