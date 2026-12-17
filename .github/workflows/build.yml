@@ -38,7 +38,22 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Build debug APK and run unit tests
-        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace 2>&1 | tee build-output.log
+
+      # قناة رؤية الأخطاء: ملخص المهمة يظهر في صفحة تشغيل العملflows
+      - name: Publish failure details to job summary
+        if: failure()
+        run: |
+          {
+            echo "### ❌ Build failed — key excerpts"
+            echo '```'
+            grep -nE "^(FAILURE:|\* What went wrong:|e: file|error:|Caused by:|> Could not|> A problem|What went wrong)" -A 15 build-output.log | head -160 \
+              || tail -100 build-output.log
+            echo '```'
+            echo "::error title=Build failed::See the job summary for error details"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload unit test report
         if: always()
