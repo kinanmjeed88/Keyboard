@@ -30,7 +30,7 @@ internal class ClipPanel(
     private val searchField = EditText(context).apply {
         hint = "البحث في الحافظة"
         textSize = 14f
-        singleLine = true
+        isSingleLine = true
         setPadding(pad, pad / 2, pad, pad / 2)
         setBackgroundResource(R.drawable.bg_clipboard_search)
     }
