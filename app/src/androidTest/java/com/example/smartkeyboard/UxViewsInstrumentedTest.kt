@@ -40,6 +40,11 @@ class UxViewsInstrumentedTest {
             toolbar.setSuggestions((1..12).map { "word$it" })
             val container = toolbar.findViewById<LinearLayout>(R.id.suggestions_chip_container)
             assertEquals(8, container.childCount)
+            val suggestionsRow = toolbar.findViewById<View>(R.id.suggestions_row)
+            toolbar.setSuggestionStripVisible(false)
+            assertEquals(View.GONE, suggestionsRow.visibility)
+            toolbar.setSuggestionStripVisible(true)
+            assertEquals(View.VISIBLE, suggestionsRow.visibility)
 
             toolbar.setClipboardActionVisible(true, "new clip")
             assertEquals(9, container.childCount) // one clipboard action + all eight suggestions
