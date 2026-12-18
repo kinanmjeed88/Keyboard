@@ -71,6 +71,9 @@ internal class ClipPanel(
         render()
     }
 
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
     private fun label(text: String, size: Float = 13f, bold: Boolean = false): TextView = TextView(context).apply {
         this.text = text
         textSize = size
