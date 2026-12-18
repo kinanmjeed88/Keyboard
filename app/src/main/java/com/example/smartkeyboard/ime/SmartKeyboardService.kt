@@ -327,8 +327,11 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     private fun updateSuggestionStripVisibility() {
-        val overlayOpen = tools != null || emojiVisible || clipPanel != null || voicePanel != null ||
-            previewCard?.visibility == View.VISIBLE
+        // The app's own setup/settings text fields are not the typing surface; avoid showing
+        // keyboard suggestions and quick actions over those screens while the IME stays open.
+        val editingInsideKeyboardApp = currentEditorInfo?.packageName == packageName
+        val overlayOpen = editingInsideKeyboardApp || tools != null || emojiVisible ||
+            clipPanel != null || voicePanel != null || previewCard?.visibility == View.VISIBLE
         toolbar?.setSuggestionStripVisible(!overlayOpen)
     }
 
