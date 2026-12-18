@@ -66,6 +66,7 @@ class KeyboardView @JvmOverloads constructor(
             field = value
             shiftController.reset()
             pageLetters = true
+            symbolsShifted = false
             layoutDirection =
                 if (value == Layouts.LANG_AR) LAYOUT_DIRECTION_RTL else LAYOUT_DIRECTION_LTR
             rebuild()
@@ -82,6 +83,7 @@ class KeyboardView @JvmOverloads constructor(
         }
 
     private var pageLetters = true
+    private var symbolsShifted = false
     private val shiftController = ShiftController()
 
     private data class PlacedKey(
@@ -165,7 +167,13 @@ class KeyboardView @JvmOverloads constructor(
     }
 
     fun toggleShift() {
-        shiftController.onShiftClick(SystemClock.uptimeMillis())
+        if (!pageLetters) {
+            // On symbol pages Shift is the reference "more symbols" toggle, not caps lock.
+            symbolsShifted = !symbolsShifted
+            shiftController.reset()
+        } else {
+            shiftController.onShiftClick(SystemClock.uptimeMillis())
+        }
         rebuild()
     }
 
@@ -178,11 +186,14 @@ class KeyboardView @JvmOverloads constructor(
 
     fun togglePage() {
         pageLetters = !pageLetters
+        symbolsShifted = false
         shiftController.reset()
         rebuild()
     }
 
     fun isLettersPage(): Boolean = pageLetters
+
+    fun isShiftedSymbolsPage(): Boolean = !pageLetters && symbolsShifted
 
     private fun rebuild() {
         val desiredDirection = if (language == Layouts.LANG_AR) {
@@ -199,7 +210,9 @@ class KeyboardView @JvmOverloads constructor(
             arabicNumerals = arabicNumerals,
             shift = shiftState.shifted,
             capsLock = shiftState.capsLocked,
-            enterLabel = enterLabel
+            enterLabel = enterLabel,
+            symbolsShifted = symbolsShifted,
+            currency = CurrencyPolicy.forLocale(java.util.Locale.getDefault())
         )
         // A language, page or numeral change does not necessarily trigger onSizeChanged.
         computePlaced()
@@ -502,35 +515,54 @@ class KeyboardView @JvmOverloads constructor(
 
         val density = resources.displayMetrics.density
         val pad = (8 * density).toInt()
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            // Secondary-option lists use the same physical order as their source list.
+        val requestedColumns = key.key.secondaryColumns
+        val columns = (if (requestedColumns > 0) requestedColumns else min(options.size, 5))
+            .coerceIn(1, options.size)
+        val availableWidth = (width - 2 * pad).coerceAtLeast(1)
+        val cellWidth = min((52 * density).toInt(), availableWidth / columns).coerceAtLeast(1)
+        val cellHeight = (48 * density).toInt()
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            // Option rows use the same physical order as their source list.
             layoutDirection = LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundResource(R.drawable.bg_preview_card)
             setPadding(pad, pad / 2, pad, pad / 2)
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        for (opt in options) {
-            val tv = TextView(context).apply {
-                text = if (opt == "\n") "↵" else opt
-                contentDescription = if (opt == "\n") "سطر جديد" else opt
-                textSize = 20f
-                setTextColor(colors.label)
-                setPadding(pad, pad / 2, pad, pad / 2)
-                setOnClickListener {
-                    dismissPopup()
-                    onKeyOutput?.invoke(opt)
-                }
-            }
-            row.addView(tv)
         }
 
-        row.measure(
+        options.chunked(columns).forEachIndexed { rowIndex, chunk ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = LAYOUT_DIRECTION_LTR
+                gravity = Gravity.CENTER
+            }
+            chunk.forEachIndexed { columnIndex, output ->
+                val optionIndex = rowIndex * columns + columnIndex
+                val label = key.key.secondaryLabel(optionIndex)
+                val tv = TextView(context).apply {
+                    text = if (label == "\n") "↵" else label
+                    contentDescription = if (label == "\n") "سطر جديد" else label
+                    textSize = 20f
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    setTextColor(colors.label)
+                    setPadding((2 * density).toInt(), 0, (2 * density).toInt(), 0)
+                    setOnClickListener {
+                        dismissPopup()
+                        onKeyOutput?.invoke(output)
+                    }
+                }
+                row.addView(tv, LinearLayout.LayoutParams(cellWidth, cellHeight))
+            }
+            content.addView(row)
+        }
+
+        content.measure(
             MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST),
             MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST)
         )
-        val popupW = row.measuredWidth
-        val popupH = row.measuredHeight
+        val popupW = content.measuredWidth.coerceIn(1, width.coerceAtLeast(1))
+        val popupH = content.measuredHeight.coerceIn(1, height.coerceAtLeast(1))
 
         val gap = 4 * density
         val placement = SecondaryPopupPolicy.place(
@@ -545,7 +577,7 @@ class KeyboardView @JvmOverloads constructor(
             gap = gap
         )
 
-        val win = PopupWindow(row, popupW.coerceAtLeast(1), popupH.coerceAtLeast(1), true)
+        val win = PopupWindow(content, popupW, popupH, true)
         win.isOutsideTouchable = true
         win.elevation = 10f * density
         win.setOnDismissListener {

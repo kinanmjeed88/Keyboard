@@ -12,6 +12,9 @@
     <string name="clipboard_paste_preview">لصق: %1$s</string>
     <string name="clipboard_chip_description">لصق النص المنسوخ. اضغط مطولاً للرد عليه بالذكاء الاصطناعي.</string>
     <string name="generating">جارٍ التوليد…</string>
+    <string name="text_copied">تم النسخ</string>
+    <string name="tool_enabled">مفعّل</string>
+    <string name="tool_disabled">متوقف</string>
     <string name="error_no_clipboard">لا يوجد نص صالح في الحافظة.</string>
     <string name="error_sensitive_field">لا يمكن تنفيذ الذكاء الاصطناعي في حقل حساس.</string>
     <string name="error_no_network_key">يرجى إدخال مفتاح API من إعدادات الكيبورد.</string>

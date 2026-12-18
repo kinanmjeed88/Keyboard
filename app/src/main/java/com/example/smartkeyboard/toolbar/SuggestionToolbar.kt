@@ -159,6 +159,13 @@ class SuggestionToolbar @JvmOverloads constructor(
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+    /** Non-destructive copy feedback: the suggestion and quick-paste strips stay untouched. */
+    fun showCopyConfirmation() {
+        android.widget.Toast.makeText(
+            context, R.string.text_copied, android.widget.Toast.LENGTH_SHORT
+        ).show()
+    }
+
     fun showMessage(text: String, isError: Boolean = false, autoHideMs: Long = 2500) {
         removeCallbacks(hideMessageRunnable)
         messageActive = true

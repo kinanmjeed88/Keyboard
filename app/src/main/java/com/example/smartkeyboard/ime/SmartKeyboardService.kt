@@ -9,6 +9,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
+import androidx.core.view.doOnLayout
 import androidx.emoji2.emojipicker.EmojiPickerView
 import com.example.smartkeyboard.R
 import com.example.smartkeyboard.ai.AiProvider
@@ -76,6 +77,8 @@ class SmartKeyboardService : InputMethodService() {
     private var keyboardContainer: FrameLayout? = null
     private var emojiPicker: EmojiPickerView? = null
     private var emojiPanel: View? = null
+    private var lastEmojiPickerWidth = -1
+    private var lastEmojiPickerHeight = -1
     private var previewCard: AiPreviewCard? = null
 
     private var editorPolicy = InputHelper.Policy()
@@ -251,6 +254,8 @@ class SmartKeyboardService : InputMethodService() {
         keyboardContainer = cont
         emojiPicker = emoji
         emojiPanel = emojiPanelView
+        lastEmojiPickerWidth = -1
+        lastEmojiPickerHeight = -1
         PanelNavigation.bind(
             emojiPanelView,
             getString(R.string.emoji_panel_title),
@@ -286,6 +291,7 @@ class SmartKeyboardService : InputMethodService() {
         card.onCopy = { lastAiResult?.let { copyText(it) } }
         card.onRegenerate = { currentTask?.let { startAiTask(it, currentTarget) } }
 
+        emoji.setRecentEmojiProvider(KeyboardRecentEmojiProvider(emoji.context))
         emoji.setOnEmojiPickedListener { item ->
             commitKeyText(item.emoji, triggerAutoProof = false)
         }
@@ -309,7 +315,8 @@ class SmartKeyboardService : InputMethodService() {
         }
         try {
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("text", text))
-            toolbar?.showMessage("تم النسخ")
+            // A copy confirmation must not replace the suggestions or the new quick-paste chip.
+            toolbar?.showCopyConfirmation()
         } catch (_: RuntimeException) {
             toolbar?.showMessage("تعذر النسخ إلى حافظة النظام.", true)
         }
@@ -320,14 +327,15 @@ class SmartKeyboardService : InputMethodService() {
         tools = null
     }
 
-    private fun showPanel(title: String, columns: Int, actions: List<Action>) {
+    private fun showPanel(title: String, columns: Int, actions: List<Action>, back: () -> Unit = ::closeTools) {
         val container = keyboardContainer ?: return
         dismissClipboardChip()
         setEmojiVisible(false)
+        closeTools()
         val items = actions.map { action ->
-            Action(action.symbol, action.label) { closeTools(); action.run() }
+            action.copy(run = { closeTools(); action.run() })
         }
-        val panel = ToolPanel(container.context, title, columns, items, ::closeTools)
+        val panel = ToolPanel(container.context, title, columns, items, back)
         tools = panel
         container.addView(panel, FrameLayout.LayoutParams(-1, -1))
     }
@@ -339,38 +347,66 @@ class SmartKeyboardService : InputMethodService() {
         }
         showPanel("أدوات الذكاء الاصطناعي", 3, AiTool.entries.map { tool ->
             val icon = when (tool) {
-                AiTool.TRANSLATE -> "文"
-                AiTool.REPLY -> "↩"
-                AiTool.CLIPBOARD_REPLY -> "▤"
-                AiTool.PROOFREAD -> "✓"
-                AiTool.PARAPHRASE -> "↻"
-                AiTool.SHORTEN -> "≡"
-                AiTool.LENGTHEN -> "↔"
-                AiTool.ENRICH -> "✦"
-                AiTool.TONE -> "◐"
+                AiTool.TRANSLATE -> R.drawable.ic_kb_language
+                AiTool.REPLY -> R.drawable.ic_kb_reply
+                AiTool.CLIPBOARD_REPLY -> R.drawable.ic_kb_paste
+                AiTool.PROOFREAD -> R.drawable.ic_kb_proof
+                AiTool.PARAPHRASE -> R.drawable.ic_kb_paraphrase
+                AiTool.SHORTEN -> R.drawable.ic_kb_shorten
+                AiTool.LENGTHEN -> R.drawable.ic_kb_lengthen
+                AiTool.ENRICH -> R.drawable.ic_kb_ai
+                AiTool.TONE -> R.drawable.ic_kb_tone
             }
-            Action(icon, tool.title) {
-                when (tool) {
-                    AiTool.TRANSLATE -> showLanguages()
-                    AiTool.TONE -> showTones()
-                    else -> startAiTask(tool.toTask())
-                }
+            val detail = when (tool) {
+                AiTool.TRANSLATE -> "ترجم النص إلى لغة أخرى"
+                AiTool.REPLY -> "اكتب ردًا على النص المحدد"
+                AiTool.CLIPBOARD_REPLY -> "رد صريح على النص المنسوخ"
+                AiTool.PROOFREAD -> "راجع الإملاء والنحو وعلامات الترقيم"
+                AiTool.PARAPHRASE -> "أعد الصياغة مع حفظ المعنى"
+                AiTool.SHORTEN -> "اختصر النص دون فقدان الفكرة"
+                AiTool.LENGTHEN -> "وسّع النص بتفاصيل من المصدر"
+                AiTool.ENRICH -> "حسّن الوضوح والأسلوب"
+                AiTool.TONE -> "اختر نبرة الكتابة"
             }
+            Action(
+                symbol = tool.title.take(1),
+                label = tool.title,
+                run = {
+                    when (tool) {
+                        AiTool.TRANSLATE -> showLanguages()
+                        AiTool.TONE -> showTones()
+                        else -> startAiTask(tool.toTask())
+                    }
+                },
+                icon = icon,
+                detail = detail
+            )
         })
     }
 
     private fun showLanguages() {
         if (!canUseAi(automatic = false)) return
         showPanel("اختر لغة الترجمة", 3, TRANSLATE_LANGUAGES.map { (code, language) ->
-            Action(code, language) { startAiTask(AiTask.Translate(language)) }
-        })
+            Action(
+                symbol = code,
+                label = language,
+                run = { startAiTask(AiTask.Translate(language)) },
+                detail = "الترجمة إلى $language"
+            )
+        }, back = ::showAiTools)
     }
 
     private fun showTones() {
         if (!canUseAi(automatic = false)) return
         showPanel("اختر النبرة", 2, TONE_PRESETS.map { (label, prompt) ->
-            Action("◐", label) { startAiTask(AiTask.ChangeTone(prompt)) }
-        })
+            Action(
+                symbol = "◐",
+                label = label,
+                run = { startAiTask(AiTask.ChangeTone(prompt)) },
+                icon = R.drawable.ic_kb_tone,
+                detail = prompt
+            )
+        }, back = ::showAiTools)
     }
 
     private fun bindTools(bar: SuggestionToolbar) {
@@ -387,49 +423,94 @@ class SmartKeyboardService : InputMethodService() {
             }
         }
         fun openTools() {
-            fun state(enabled: Boolean) = if (enabled) "✓" else "○"
+            fun item(
+                symbol: String,
+                label: String,
+                icon: Int?,
+                detail: String,
+                group: String,
+                selected: Boolean? = null,
+                run: () -> Unit
+            ) = Action(
+                symbol = symbol, label = label, run = run, icon = icon,
+                detail = detail, group = group, selected = selected
+            )
+
             showPanel("أدوات لوحة المفاتيح", 4, listOf(
-                Action("文", "ترجمة", ::showLanguages),
-                Action("AI", "ذكاء اصطناعي", ::showAiTools),
-                Action("✓", "تدقيق") { startAiTask(AiTask.Proofread) },
-                Action("⚙", "الإعدادات") {
+                item("⚙", "الإعدادات", R.drawable.ic_kb_settings,
+                    "النسخ الاحتياطي والقاموس والتفضيلات", "عام") {
                     startActivity(Intent(this, com.example.smartkeyboard.ui.SettingsActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 },
-                Action("▣", "تحديد الكل") { edit(android.R.id.selectAll) },
-                Action("✂", "قص") { edit(android.R.id.cut) },
-                Action("▤", "الحافظة") { openClips() },
-                Action("⌕", "بحث بالتحديد") {
-                    if (!isSensitiveField) openClips(currentInputConnection?.getSelectedText(0)?.toString().orEmpty())
-                    else bar.showMessage(getString(R.string.error_sensitive_field), true)
+                item("文", "ترجمة", R.drawable.ic_kb_language,
+                    "اختر لغة الهدف وترجم النص", "الكتابة والذكاء", run = ::showLanguages),
+                item("AI", "ذكاء اصطناعي", R.drawable.ic_kb_ai,
+                    "الرد وإعادة الصياغة والاختصار وأدوات الكتابة", "الكتابة والذكاء",
+                    run = ::showAiTools),
+                item("✓", "تدقيق", R.drawable.ic_kb_proof,
+                    "راجع النص مع معاينة قبل التطبيق", "الكتابة والذكاء") {
+                    startAiTask(AiTask.Proofread)
                 },
-                Action("↶", "تراجع") { edit(android.R.id.undo) },
-                Action("↷", "إعادة") { edit(android.R.id.redo) },
-                Action("☺", "رموز تعبيرية") { setEmojiVisible(true) },
-                Action("◉", "إملاء صوتي", ::startVoiceInput),
-                Action(state(appSettings.showNumberRow), "صف الأرقام") {
+                item("▣", "تحديد الكل", R.drawable.ic_kb_select_all,
+                    "تحديد نص المحرر", "تحرير النص") { edit(android.R.id.selectAll) },
+                item("✂", "قص", R.drawable.ic_kb_cut,
+                    "قص النص المحدد إلى الحافظة", "تحرير النص") { edit(android.R.id.cut) },
+                item("↶", "تراجع", R.drawable.ic_kb_undo,
+                    "التراجع عن آخر تعديل", "تحرير النص") { edit(android.R.id.undo) },
+                item("↷", "إعادة", R.drawable.ic_kb_redo,
+                    "إعادة آخر تعديل متراجع عنه", "تحرير النص") { edit(android.R.id.redo) },
+                item("▤", "الحافظة", R.drawable.ic_kb_paste,
+                    "النص الحالي والسجل والمثبّتات", "اللوحة والحافظة") { openClips() },
+                item("⌕", "بحث بالتحديد", R.drawable.ic_kb_search,
+                    "ابحث في الحافظة بالنص المحدد", "اللوحة والحافظة") {
+                    if (!isSensitiveField) {
+                        openClips(currentInputConnection?.getSelectedText(0)?.toString().orEmpty())
+                    } else bar.showMessage(getString(R.string.error_sensitive_field), true)
+                },
+                item("☺", "رموز تعبيرية", R.drawable.ic_kb_emoji,
+                    "التصنيفات والأخيرة وألوان البشرة", "اللوحة والحافظة") {
+                    setEmojiVisible(true)
+                },
+                item("◉", "إملاء صوتي", R.drawable.ic_kb_voice,
+                    "إدخال النص بالميكروفون", "اللوحة والحافظة", run = ::startVoiceInput),
+                item("ع", "تبديل اللغة", R.drawable.ic_kb_language,
+                    "التبديل بين العربية والإنجليزية", "اللوحة والحافظة") {
+                    handleKeyboardAction(KeyboardAction.SWITCH_LANGUAGE)
+                },
+                item("123", "صف الأرقام", null, "إظهار الأرقام أعلى الحروف",
+                    "إعدادات سريعة", appSettings.showNumberRow) {
                     appSettings.showNumberRow = !appSettings.showNumberRow
                 },
-                Action(if (appSettings.arabicNumerals) "١٢٣" else "123", "نسق الأرقام") {
+                item(if (appSettings.arabicNumerals) "١٢٣" else "123", "نسق الأرقام", null,
+                    if (appSettings.arabicNumerals) "الآن: الأرقام العربية ١٢٣"
+                    else "الآن: الأرقام الإنجليزية 123", "إعدادات سريعة") {
                     appSettings.arabicNumerals = !appSettings.arabicNumerals
                 },
-                Action(state(appSettings.haptics), "اهتزاز") { appSettings.haptics = !appSettings.haptics },
-                Action(state(appSettings.learningEnabled), "التعلم المحلي") {
+                item("≋", "اهتزاز", R.drawable.ic_kb_haptics, "اهتزاز عند الضغط",
+                    "إعدادات سريعة", appSettings.haptics) {
+                    appSettings.haptics = !appSettings.haptics
+                },
+                item("ع", "التعلم المحلي", R.drawable.ic_kb_learning,
+                    "حفظ الكلمات على الجهاز", "إعدادات سريعة", appSettings.learningEnabled) {
                     appSettings.learningEnabled = !appSettings.learningEnabled
                 },
-                Action(state(appSettings.suggestionsEnabled), "الاقتراحات") {
+                item("✦", "الاقتراحات", R.drawable.ic_kb_suggestions,
+                    "اقتراح الكلمات أثناء الكتابة", "إعدادات سريعة", appSettings.suggestionsEnabled) {
                     appSettings.suggestionsEnabled = !appSettings.suggestionsEnabled
                 },
-                Action(state(appSettings.aiToolsEnabled), "أدوات AI") {
+                item("AI", "أدوات AI", R.drawable.ic_kb_ai,
+                    "السماح بإجراءات الذكاء الاصطناعي", "إعدادات سريعة", appSettings.aiToolsEnabled) {
                     appSettings.aiToolsEnabled = !appSettings.aiToolsEnabled
                 },
-                Action(state(appSettings.clipboardQuickActionEnabled), "اللصق السريع") {
+                item("▤", "اللصق السريع", R.drawable.ic_kb_paste,
+                    "إظهار شريحة بعد نسخ نص جديد", "إعدادات سريعة",
+                    appSettings.clipboardQuickActionEnabled) {
                     appSettings.clipboardQuickActionEnabled = !appSettings.clipboardQuickActionEnabled
                 },
-                Action(state(appSettings.autoProofreadEnabled), "التدقيق التلقائي") {
+                item("✓", "التدقيق التلقائي", R.drawable.ic_kb_proof,
+                    "التدقيق بعد علامة الترقيم", "إعدادات سريعة", appSettings.autoProofreadEnabled) {
                     appSettings.autoProofreadEnabled = !appSettings.autoProofreadEnabled
-                },
-                Action("ع", "تبديل اللغة") { handleKeyboardAction(KeyboardAction.SWITCH_LANGUAGE) }
+                }
             ))
         }
         bar.findViewById<View>(R.id.tool_edit).setOnClickListener {
@@ -1003,6 +1084,31 @@ class SmartKeyboardService : InputMethodService() {
         keyboard?.visibility = if (visible) View.GONE else View.VISIBLE
         emojiPicker?.visibility = View.VISIBLE
         emojiPanel?.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible) refreshEmojiGridAfterLayout()
+    }
+
+    private fun refreshEmojiGridAfterLayout() {
+        val panel = emojiPanel ?: return
+        val picker = emojiPicker ?: return
+        panel.doOnLayout {
+            val measuredWidth = picker.width
+            val measuredHeight = picker.height
+            if (measuredWidth <= 0 || measuredHeight <= 0) return@doOnLayout
+            if (measuredWidth == lastEmojiPickerWidth &&
+                measuredHeight == lastEmojiPickerHeight
+            ) return@doOnLayout
+
+            lastEmojiPickerWidth = measuredWidth
+            lastEmojiPickerHeight = measuredHeight
+            picker.post {
+                if (picker.width == measuredWidth && picker.height == measuredHeight) {
+                    // Emoji2 caches cell dimensions in its body adapter. Reassigning columns
+                    // recreates that adapter after a real layout instead of retaining a zero
+                    // size cached while emoji_panel was GONE. The picker view itself is reused.
+                    picker.emojiGridColumns = picker.emojiGridColumns
+                }
+            }
+        }
     }
 
     // ————————————————— الصوت (§3.11) —————————————————

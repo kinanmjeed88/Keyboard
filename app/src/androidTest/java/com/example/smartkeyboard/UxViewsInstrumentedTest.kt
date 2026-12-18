@@ -99,6 +99,57 @@ class UxViewsInstrumentedTest {
         }
     }
 
+    @Test
+    fun copyConfirmationNeverReplacesSuggestionsOrClipboardChip() {
+        instrumentation.runOnMainSync {
+            val toolbar = SuggestionToolbar(context)
+            toolbar.setSuggestions(listOf("اقتراح"))
+            toolbar.setClipboardActionVisible(true, "جملة تم نسخها")
+            val container = toolbar.findViewById<LinearLayout>(R.id.suggestions_chip_container)
+            val childCount = container.childCount
+            assertEquals(2, childCount)
+
+            toolbar.showCopyConfirmation()
+
+            assertEquals(View.VISIBLE, toolbar.findViewById<View>(R.id.suggestions_scroll).visibility)
+            assertEquals(View.GONE, toolbar.findViewById<View>(R.id.toolbar_message).visibility)
+            assertEquals(childCount, container.childCount)
+        }
+    }
+
+    @Test
+    fun mainToolPanelShowsGroupedAccessibleRowsWithDetailsAndState() {
+        instrumentation.runOnMainSync {
+            var clicked = false
+            val action = ToolPanel.Action(
+                symbol = "AI",
+                label = "ذكاء",
+                run = { clicked = true },
+                icon = R.drawable.ic_kb_ai,
+                detail = "وصف الإجراء",
+                group = "عام",
+                selected = true
+            )
+            val panel = ToolPanel(context, "الأدوات", 4, listOf(action)) {}
+            assertNotNull(panel.findText("عام"))
+            assertNotNull(panel.findText("وصف الإجراء • مفعّل"))
+            val row = panel.findContentDescription("ذكاء، وصف الإجراء، مفعّل")
+            assertNotNull(row)
+            row!!.performClick()
+            assertTrue(clicked)
+        }
+    }
+
+    private fun View.findText(value: String): TextView? {
+        if (this is TextView && text?.toString() == value) return this
+        if (this is ViewGroup) {
+            for (index in 0 until childCount) {
+                getChildAt(index).findText(value)?.let { return it }
+            }
+        }
+        return null
+    }
+
     private fun View.findContentDescription(description: String): View? {
         if (contentDescription?.toString() == description) return this
         if (this is ViewGroup) {

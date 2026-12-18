@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.smartkeyboard.keyboard.KeyboardView
 import com.example.smartkeyboard.keyboard.Layouts
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -61,6 +62,27 @@ class KeyboardViewVisualOrderTest {
                 firstRow[1],
                 keyAt.invoke(view, secondVisual.centerX(), secondVisual.centerY())
             )
+        }
+    }
+
+    @Test
+    fun symbolShiftTogglesPagesAndResetsWhenChangingPages() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val view = KeyboardView(context)
+            view.language = Layouts.LANG_EN
+            assertTrue(view.isLettersPage())
+
+            view.togglePage()
+            assertFalse(view.isLettersPage())
+            assertFalse(view.isShiftedSymbolsPage())
+            view.toggleShift()
+            assertTrue(view.isShiftedSymbolsPage())
+            view.toggleShift()
+            assertFalse(view.isShiftedSymbolsPage())
+            view.togglePage()
+            assertTrue(view.isLettersPage())
+            assertFalse(view.isShiftedSymbolsPage())
         }
     }
 }

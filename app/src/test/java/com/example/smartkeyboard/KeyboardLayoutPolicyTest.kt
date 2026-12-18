@@ -10,7 +10,7 @@ import org.junit.Test
 
 class KeyboardLayoutPolicyTest {
     @Test
-    fun digitAndLetterSecondariesMatchTheirPrimaryKeys() {
+    fun digitAndLetterSecondariesMatchReferenceKeys() {
         val rows = Layouts.buildRows(
             lang = Layouts.LANG_EN,
             pageLetters = true,
@@ -18,8 +18,8 @@ class KeyboardLayoutPolicyTest {
             arabicNumerals = false,
             shift = false
         )
-        assertEquals("!", rows.first().first().secondaries.single())
-        assertEquals(")", rows.first().last().secondaries.single())
+        assertEquals(listOf("¹", "½", "⅓", "¼", "⅛"), rows.first().first().secondaries)
+        assertEquals(listOf("ⁿ", "∅"), rows.first().last().secondaries)
         val a = rows[2].first { it.output == "a" }
         assertTrue(a.secondaries.contains("á"))
         val space = rows.last().first { it.id == "space" }
@@ -34,8 +34,11 @@ class KeyboardLayoutPolicyTest {
             Layouts.LANG_AR, true, false, true, false
         )
         val space = arabic.last().first { it.id == "space" }
-        assertTrue(space.secondaries.contains("ّ"))
-        assertTrue(space.secondaries.contains("ْ"))
+        assertTrue(space.secondaries.isEmpty())
+        val period = arabic.last().first { it.id == "period" }
+        assertTrue(period.secondaries.contains("ّ"))
+        assertTrue(period.secondaries.contains("ْ"))
+        assertEquals(7, period.secondaryColumns)
 
         val caps = Layouts.buildRows(
             lang = Layouts.LANG_EN,
