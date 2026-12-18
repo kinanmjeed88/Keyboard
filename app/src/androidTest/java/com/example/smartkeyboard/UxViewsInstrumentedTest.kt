@@ -41,7 +41,8 @@ class UxViewsInstrumentedTest {
             val toolbar = SuggestionToolbar(context)
             toolbar.setSuggestions((1..12).map { "word$it" })
             val container = toolbar.findViewById<LinearLayout>(R.id.suggestions_chip_container)
-            assertEquals(8, container.childCount)
+            val secondary = toolbar.findViewById<LinearLayout>(R.id.suggestions_chip_container_secondary)
+            assertEquals(8, container.childCount + secondary.childCount)
             val suggestionsRow = toolbar.findViewById<View>(R.id.suggestions_row)
             toolbar.setSuggestionStripVisible(false)
             assertEquals(View.GONE, suggestionsRow.visibility)
@@ -51,10 +52,12 @@ class UxViewsInstrumentedTest {
             assertEquals(View.VISIBLE, toolbar.visibility)
 
             toolbar.setClipboardActionVisible(true, "new clip")
-            assertEquals(9, container.childCount) // one clipboard action + all eight suggestions
-            for (index in 1 until container.childCount) {
-                val suggestion = container.getChildAt(index) as TextView
-                assertEquals("word$index", suggestion.text.toString())
+            assertEquals(9, container.childCount + secondary.childCount) // clipboard + eight suggestions
+            val suggestionViews = (0 until container.childCount).map { container.getChildAt(it) } +
+                (0 until secondary.childCount).map { secondary.getChildAt(it) }
+            val suggestions = suggestionViews.filterIsInstance<TextView>()
+            assertEquals((1..8).map { "word$it" }, suggestions.map { it.text.toString() })
+            suggestions.forEach { suggestion ->
                 assertFalse("Suggestions must not retain a decorative chip shape",
                     suggestion.background is GradientDrawable)
             }
@@ -103,10 +106,13 @@ class UxViewsInstrumentedTest {
                 View.MeasureSpec.makeMeasureSpec((120 * context.resources.displayMetrics.density).toInt(), View.MeasureSpec.AT_MOST)
             )
             val handle = toolbar.findViewById<View>(R.id.keyboard_resize_handle)
-            val suggestions = toolbar.findViewById<View>(R.id.suggestions_scroll)
+            val strip = toolbar.findViewById<View>(R.id.suggestions_strip)
+            val leftSuggestions = toolbar.findViewById<View>(R.id.suggestions_scroll_secondary)
+            val rightSuggestions = toolbar.findViewById<View>(R.id.suggestions_scroll)
             assertNotNull(handle)
             assertEquals((40 * context.resources.displayMetrics.density).toInt(), handle.measuredWidth)
-            assertEquals((suggestions.parent as View).measuredWidth, suggestions.measuredWidth)
+            assertEquals(leftSuggestions.measuredWidth, rightSuggestions.measuredWidth)
+            assertEquals(strip.measuredWidth / 2, leftSuggestions.measuredWidth + handle.measuredWidth / 2)
 
             val panel = ToolPanel(context, "الأدوات", 3, listOf(
                 ToolPanel.Action("أ", "إجراء", {}, icon = R.drawable.ic_kb_ai)
@@ -187,14 +193,15 @@ class UxViewsInstrumentedTest {
             toolbar.setSuggestions(listOf("اقتراح"))
             toolbar.setClipboardActionVisible(true, "جملة تم نسخها")
             val container = toolbar.findViewById<LinearLayout>(R.id.suggestions_chip_container)
-            val childCount = container.childCount
+            val secondary = toolbar.findViewById<LinearLayout>(R.id.suggestions_chip_container_secondary)
+            val childCount = container.childCount + secondary.childCount
             assertEquals(2, childCount)
 
             toolbar.showCopyConfirmation()
 
             assertEquals(View.VISIBLE, toolbar.findViewById<View>(R.id.suggestions_scroll).visibility)
             assertEquals(View.INVISIBLE, toolbar.findViewById<View>(R.id.toolbar_message).visibility)
-            assertEquals(childCount, container.childCount)
+            assertEquals(childCount, container.childCount + secondary.childCount)
         }
     }
 
