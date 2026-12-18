@@ -87,7 +87,7 @@ class ReferenceLayoutParityTest {
             period.secondaries
         )
         assertEquals(7, period.secondaryColumns)
-        assertEquals("ــــ", period.secondaryLabel(13))
+        assertEquals("ـ".repeat(3), period.secondaryLabel(13))
         assertEquals("ـ", period.secondaries[13])
         assertTrue(rows(Layouts.LANG_AR, letters = true).last()
             .first { it.id == "space" }.secondaries.isEmpty())

@@ -56,7 +56,7 @@ object Layouts {
         "ٕ", "ٔ", "ْ", "ٍ", "ٌ", "ً", "ّ", "ٖ", "ٰ", "ٓ", "ِ", "ُ", "َ", "ـ"
     )
     private val AR_DIACRITIC_LABELS = AR_DIACRITICS.mapIndexed { index, value ->
-        if (index == AR_DIACRITICS.lastIndex) "ــــ" else value
+        if (index == AR_DIACRITICS.lastIndex) "\u0640\u0640\u0640" else value
     }
 
     // LatinIME's default punctuation popup used by the reference English key texts.
