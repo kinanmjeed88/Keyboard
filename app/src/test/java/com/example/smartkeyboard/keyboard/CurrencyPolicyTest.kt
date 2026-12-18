@@ -33,29 +33,55 @@ class CurrencyPolicyTest {
     }
 
     @Test
-    fun layoutsResolveEveryCurrencyPlaceholder() {
-        val pound = CurrencyPolicy.forLocale(Locale.UK)
-        val main = Layouts.buildRows(
-            lang = Layouts.LANG_EN,
-            pageLetters = false,
-            showNumberRow = false,
-            arabicNumerals = false,
-            shift = false,
-            currency = pound
+    fun layoutsResolveEveryCurrencyAndItsFourShiftedSlots() {
+        val locales = listOf(
+            Locale.US,
+            Locale.GERMANY,
+            Locale.UK,
+            Locale("hi", "IN"),
+            Locale("hy", "AM"),
+            Locale("ru", "RU"),
+            Locale("tr", "TR"),
+            Locale("he", "IL")
         )
-        assertEquals("£", main[1][2].label)
-        assertEquals(pound.popups, main[1][2].secondaries)
+        for (locale in locales) {
+            val currency = CurrencyPolicy.forLocale(locale)
+            val main = Layouts.buildRows(
+                lang = Layouts.LANG_EN,
+                pageLetters = false,
+                showNumberRow = false,
+                arabicNumerals = false,
+                shift = false,
+                currency = currency
+            )
+            assertEquals(locale.toString(), currency.primary, main[1][2].label)
+            assertEquals(locale.toString(), currency.popups, main[1][2].secondaries)
 
-        val shifted = Layouts.buildRows(
-            lang = Layouts.LANG_EN,
-            pageLetters = false,
-            showNumberRow = false,
-            arabicNumerals = false,
-            shift = false,
-            symbolsShifted = true,
-            currency = pound
-        )
-        assertEquals(pound.popups.take(4), shifted[1].take(4).map { it.label })
-        assertFalse(shifted.flatten().any { "\$\$\$" in it.label || "\$\$\$" in it.output })
+            val shifted = Layouts.buildRows(
+                lang = Layouts.LANG_EN,
+                pageLetters = false,
+                showNumberRow = false,
+                arabicNumerals = false,
+                shift = false,
+                symbolsShifted = true,
+                currency = currency
+            )
+            assertEquals(
+                locale.toString(),
+                currency.popups.take(4),
+                shifted[1].take(4).map { it.label }
+            )
+            assertFalse(shifted.flatten().any { "\$\$\$" in it.label || "\$\$\$" in it.output })
+        }
+    }
+
+    @Test
+    fun euroLocaleMatchingUsesTheWholeLocaleStringLikeTheApkRegex() {
+        assertEquals("€", CurrencyPolicy.forLocale(Locale("en")).primary)
+        assertEquals("$", CurrencyPolicy.forLocale(Locale.US).primary)
+        assertEquals("$", CurrencyPolicy.forLocale(Locale("de", "US")).primary)
+        assertEquals("₹", CurrencyPolicy.forLocale(Locale("ta", "IN")).primary)
+        assertEquals("රු", CurrencyPolicy.forLocale(Locale("ta", "LK")).primary)
+        assertEquals("৳", CurrencyPolicy.forLocale(Locale("ta", "BD")).primary)
     }
 }

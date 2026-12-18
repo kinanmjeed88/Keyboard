@@ -41,6 +41,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -86,6 +87,7 @@ class SmartKeyboardService : InputMethodService() {
     private var inputViewActive = false
     private var inputGeneration = 0L
     private var currentLang: String = Layouts.LANG_AR
+    private var currentLocale: Locale = Locale.forLanguageTag(currentLang)
     private var emojiVisible = false
     private var lastLearnedWord: String? = null
     private var suggestionJob: Job? = null
@@ -265,6 +267,7 @@ class SmartKeyboardService : InputMethodService() {
 
         kv.isHapticFeedbackEnabled = appSettings.haptics
         kv.language = currentLang
+        kv.setKeyboardLocale(currentLocale)
         kv.showNumberRow = appSettings.showNumberRow
         kv.arabicNumerals = appSettings.arabicNumerals
         kv.refreshTheme(themed)
@@ -577,12 +580,17 @@ class SmartKeyboardService : InputMethodService() {
             @Suppress("DEPRECATION")
             val subtypeLocale = (getSystemService(INPUT_METHOD_SERVICE)
                 as? InputMethodManager)?.currentInputMethodSubtype?.locale
-            if (subtypeLocale != null) {
-                val lang = if (subtypeLocale.startsWith("ar")) Layouts.LANG_AR else Layouts.LANG_EN
-                if (lang != currentLang) {
-                    currentLang = lang
-                    keyboard?.language = lang
+            val locale = subtypeLocale?.let(::parseKeyboardLocale)
+            if (locale != null) {
+                val lang = if (locale.language == Layouts.LANG_AR) {
+                    Layouts.LANG_AR
+                } else {
+                    Layouts.LANG_EN
                 }
+                currentLang = lang
+                currentLocale = locale
+                keyboard?.language = lang
+                keyboard?.setKeyboardLocale(locale)
             }
         }
 
@@ -1025,9 +1033,17 @@ class SmartKeyboardService : InputMethodService() {
         }
     }
 
+    private fun parseKeyboardLocale(value: String): Locale? {
+        val tag = value.trim().replace('_', '-')
+        if (tag.isEmpty()) return null
+        return Locale.forLanguageTag(tag).takeIf { it.language.isNotBlank() }
+    }
+
     private fun toggleLanguage() {
         currentLang = if (currentLang == Layouts.LANG_AR) Layouts.LANG_EN else Layouts.LANG_AR
+        currentLocale = Locale.forLanguageTag(currentLang)
         keyboard?.language = currentLang
+        keyboard?.setKeyboardLocale(currentLocale)
         refreshSuggestions()
         updateClipboardChip()
     }

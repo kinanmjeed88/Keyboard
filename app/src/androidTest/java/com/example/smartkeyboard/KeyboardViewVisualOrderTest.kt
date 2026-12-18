@@ -14,6 +14,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.Locale
 
 /** Exercises the real View geometry and its private hit-testing path on Android. */
 @RunWith(AndroidJUnit4::class)
@@ -66,6 +67,33 @@ class KeyboardViewVisualOrderTest {
     }
 
     @Test
+    fun currencyUsesTheActiveKeyboardLocaleAfterDeviceLocaleChanges() {
+        val originalLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.UK)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                val view = KeyboardView(context)
+                view.showNumberRow = false
+                view.language = Layouts.LANG_AR
+                view.setKeyboardLocale(Locale("ar", "IQ"))
+                view.togglePage()
+                assertEquals("$", view.logicalRows()[1][2].label)
+
+                view.setKeyboardLocale(Locale.GERMANY)
+                assertEquals("€", view.logicalRows()[1][2].label)
+
+                Locale.setDefault(Locale.US)
+                view.togglePage()
+                view.togglePage()
+                assertEquals("€", view.logicalRows()[1][2].label)
+            }
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
     fun symbolShiftTogglesPagesAndResetsWhenChangingPages() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
@@ -84,5 +112,12 @@ class KeyboardViewVisualOrderTest {
             assertTrue(view.isLettersPage())
             assertFalse(view.isShiftedSymbolsPage())
         }
+    }
+
+    private fun KeyboardView.logicalRows(): List<List<Layouts.KeyDef>> {
+        val field = KeyboardView::class.java.getDeclaredField("rows")
+        field.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        return field.get(this) as List<List<Layouts.KeyDef>>
     }
 }

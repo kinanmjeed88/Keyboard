@@ -211,10 +211,17 @@ class ReferenceAssetParityTest {
             assertEquals(expected.popups.map { it.first }, letters.secondaries.indices.map(letters::secondaryLabel))
             assertEquals(expected.columns, letters.secondaryColumns)
 
-            val symbols = Layouts.buildRows(
-                lang, false, false, lang == Layouts.LANG_AR, false
-            ).last().first { it.id == "period" }
-            assertEquals(listOf("…"), symbols.secondaries)
+            for (shifted in listOf(false, true)) {
+                val symbols = Layouts.buildRows(
+                    lang = lang,
+                    pageLetters = false,
+                    showNumberRow = false,
+                    arabicNumerals = lang == Layouts.LANG_AR,
+                    shift = false,
+                    symbolsShifted = shifted
+                ).last().first { it.id == "period" }
+                assertEquals("shifted=$shifted", listOf("…"), symbols.secondaries)
+            }
         }
     }
 }

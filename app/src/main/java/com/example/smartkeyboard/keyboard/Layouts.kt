@@ -122,13 +122,23 @@ object Layouts {
     ): List<List<KeyDef>> {
         val rows = mutableListOf<List<KeyDef>>()
         if (showNumberRow) {
-            val digits = if (arabicNumerals) arDigits() else enDigits()
+            val westernDigits = enDigits()
+            val arabicDigits = arDigits()
+            val digits = if (arabicNumerals) arabicDigits else westernDigits
+            // ar.txt supplies [number_row]. When its localized-row setting changes,
+            // the APK prepends the previous row's label to each digit's popups.
+            val previousDigits = if (arabicNumerals) westernDigits else arabicDigits
             rows += digits.mapIndexed { index, digit ->
+                val referencePopups = NUMBER_SECONDARIES[index]
                 KeyDef(
                     id = "num_$index",
                     label = digit,
                     output = digit,
-                    secondaries = NUMBER_SECONDARIES[index]
+                    secondaries = if (lang == LANG_AR) {
+                        listOf(previousDigits[index]) + referencePopups
+                    } else {
+                        referencePopups
+                    }
                 )
             }
         }

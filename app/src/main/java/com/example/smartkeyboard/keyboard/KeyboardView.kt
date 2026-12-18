@@ -16,6 +16,7 @@ import android.widget.PopupWindow
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.example.smartkeyboard.R
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -64,6 +65,7 @@ class KeyboardView @JvmOverloads constructor(
         set(value) {
             if (field == value) return
             field = value
+            currencyLocale = Locale.forLanguageTag(value)
             shiftController.reset()
             pageLetters = true
             symbolsShifted = false
@@ -71,6 +73,15 @@ class KeyboardView @JvmOverloads constructor(
                 if (value == Layouts.LANG_AR) LAYOUT_DIRECTION_RTL else LAYOUT_DIRECTION_LTR
             rebuild()
         }
+
+    private var currencyLocale: Locale = Locale.forLanguageTag(Layouts.LANG_AR)
+
+    /** Uses the active IME subtype, not the device's unrelated display locale. */
+    fun setKeyboardLocale(value: Locale) {
+        if (currencyLocale == value) return
+        currencyLocale = value
+        rebuild()
+    }
 
     var showNumberRow: Boolean = true
         set(value) {
@@ -212,7 +223,7 @@ class KeyboardView @JvmOverloads constructor(
             capsLock = shiftState.capsLocked,
             enterLabel = enterLabel,
             symbolsShifted = symbolsShifted,
-            currency = CurrencyPolicy.forLocale(java.util.Locale.getDefault())
+            currency = CurrencyPolicy.forLocale(currencyLocale)
         )
         // A language, page or numeral change does not necessarily trigger onSizeChanged.
         computePlaced()

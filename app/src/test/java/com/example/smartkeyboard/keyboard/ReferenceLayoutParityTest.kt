@@ -50,6 +50,37 @@ class ReferenceLayoutParityTest {
     }
 
     @Test
+    fun arabicNumberRowPrependsThePreviousScriptToReferencePopups() {
+        val localized = Layouts.buildRows(
+            lang = Layouts.LANG_AR,
+            pageLetters = true,
+            showNumberRow = true,
+            arabicNumerals = true,
+            shift = false
+        ).first()
+        assertEquals("١", localized.first().label)
+        assertEquals(
+            listOf("1", "¹", "½", "⅓", "¼", "⅛"),
+            localized.first().secondaries
+        )
+        assertEquals(listOf("0", "ⁿ", "∅"), localized.last().secondaries)
+
+        val western = Layouts.buildRows(
+            lang = Layouts.LANG_AR,
+            pageLetters = true,
+            showNumberRow = true,
+            arabicNumerals = false,
+            shift = false
+        ).first()
+        assertEquals("1", western.first().label)
+        assertEquals(
+            listOf("١", "¹", "½", "⅓", "¼", "⅛"),
+            western.first().secondaries
+        )
+        assertEquals(listOf("٠", "ⁿ", "∅"), western.last().secondaries)
+    }
+
+    @Test
     fun arabicSecondariesMatchTheReferenceTable() {
         assertEquals(listOf("ئ"), key(Layouts.LANG_AR, "ى").secondaries)
         assertEquals(listOf("ڨ"), key(Layouts.LANG_AR, "ق").secondaries)
