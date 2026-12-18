@@ -1,5 +1,6 @@
 package com.example.smartkeyboard.dictionary
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -11,6 +12,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import android.content.Context
 
 /**
@@ -22,7 +25,9 @@ import android.content.Context
 data class WordEntity(
     @PrimaryKey val word: String,
     val count: Int = 1,
-    val lastUsed: Long = 0L
+    val lastUsed: Long = 0L,
+    /** Original user spelling for display; word remains the normalized search key. */
+    @ColumnInfo(defaultValue = "''") val displayWord: String = ""
 )
 
 @Entity(
@@ -59,8 +64,8 @@ interface WordDao {
     @Query("DELETE FROM words")
     suspend fun clear()
 
-    @Query("UPDATE words SET count = count + 1, lastUsed = :now WHERE word = :word")
-    suspend fun increment(word: String, now: Long)
+    @Query("UPDATE words SET count = count + 1, lastUsed = :now, displayWord = :displayWord WHERE word = :word")
+    suspend fun increment(word: String, displayWord: String, now: Long)
 }
 
 @Dao
@@ -80,7 +85,7 @@ interface BigramDao {
 
 @Database(
     entities = [WordEntity::class, BigramEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class DictionaryDatabase : RoomDatabase() {
@@ -91,13 +96,19 @@ abstract class DictionaryDatabase : RoomDatabase() {
         @Volatile
         private var instance: DictionaryDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE words ADD COLUMN displayWord TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun get(context: Context): DictionaryDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     DictionaryDatabase::class.java,
                     "smart_keyboard_dictionary.db"
-                ).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
             }
     }
 }

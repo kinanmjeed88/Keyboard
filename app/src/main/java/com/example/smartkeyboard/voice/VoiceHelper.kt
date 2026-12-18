@@ -7,15 +7,11 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 
-/**
- * الكتابة بالصوت عبر SpeechRecognizer المدمج (§1 / §3.11).
- * يعالج: عدم توفر خدمة التعرف، رفض الإذن، عدم مطابقة النتائج.
- */
+/** Writing-only SpeechRecognizer wrapper with stale-request suppression. */
 class VoiceHelper(
     private val context: Context,
     private val listener: Listener
 ) {
-
     interface Listener {
         fun onVoiceResult(text: String)
         fun onVoiceError(message: String)
@@ -23,9 +19,9 @@ class VoiceHelper(
 
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private var requestGeneration = 0L
 
-    fun isAvailable(): Boolean =
-        SpeechRecognizer.isRecognitionAvailable(context)
+    fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
     fun startListening(languageTag: String) {
         if (!isAvailable()) {
@@ -33,23 +29,20 @@ class VoiceHelper(
             return
         }
         if (listening) return
-
+        val generation = ++requestGeneration
         try {
-            val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also {
+            val current = recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also {
                 recognizer = it
             }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             }
-            r.setRecognitionListener(object : RecognitionListener {
+            current.setRecognitionListener(object : RecognitionListener {
                 override fun onResults(results: Bundle?) {
-                    if (recognizer !== r || !listening) return
+                    if (!isCurrent(current, generation)) return
                     listening = false
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim().orEmpty()
@@ -58,7 +51,7 @@ class VoiceHelper(
                 }
 
                 override fun onError(error: Int) {
-                    if (recognizer !== r || !listening) return
+                    if (!isCurrent(current, generation)) return
                     listening = false
                     listener.onVoiceError(errorCode(error))
                 }
@@ -72,12 +65,17 @@ class VoiceHelper(
                 override fun onPartialResults(partialResults: Bundle?) {}
             })
             listening = true
-            r.startListening(intent)
-        } catch (e: Exception) {
-            listening = false
-            listener.onVoiceError("error_no_recognition")
+            current.startListening(intent)
+        } catch (_: Exception) {
+            if (generation == requestGeneration) {
+                listening = false
+                listener.onVoiceError("error_no_recognition")
+            }
         }
     }
+
+    private fun isCurrent(current: SpeechRecognizer, generation: Long): Boolean =
+        recognizer === current && listening && generation == requestGeneration
 
     private fun errorCode(code: Int): String = when (code) {
         SpeechRecognizer.ERROR_NO_MATCH,
@@ -90,10 +88,16 @@ class VoiceHelper(
     }
 
     fun stop() {
-        if (listening) recognizer?.stopListening()
+        requestGeneration++
+        listening = false
+        try {
+            recognizer?.stopListening()
+        } catch (_: Exception) {
+        }
     }
 
     fun destroy() {
+        requestGeneration++
         listening = false
         try {
             recognizer?.cancel()
@@ -101,6 +105,5 @@ class VoiceHelper(
         } catch (_: Exception) {
         }
         recognizer = null
-        listening = false
     }
 }

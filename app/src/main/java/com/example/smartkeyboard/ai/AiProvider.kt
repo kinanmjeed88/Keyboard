@@ -17,7 +17,8 @@ import java.util.concurrent.TimeUnit
  *  - مهلات 15s/75s وتنفيذ خارج Main Thread.
  *  - رفض Base URL غير HTTPS قبل أي إرسال.
  *  - سقف لحجم النص، وعدم إدراج المفتاح في رسائل الأخطاء أبداً.
- *  - لا يُستدعى إلا من إجراء صريح من المستخدم (ينفذه SmartKeyboardService).
+ *  - لا يُستدعى إلا من إجراء يدوي صريح، أو من التدقيق التلقائي بعد تفعيل المستخدم صراحةً
+ *    (ينفذ كلا المسارين SmartKeyboardService مع فحص الحقل والجلسة).
  */
 class AiProvider(private val prefs: SecurePrefs) {
 

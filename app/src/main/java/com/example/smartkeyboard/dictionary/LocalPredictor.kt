@@ -1,37 +1,28 @@
 package com.example.smartkeyboard.dictionary
 
 import android.content.Context
+import java.util.Collections
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/**
- * تطبيع الأحرف العربية وفق سياسة موثقة (§3.5):
- *  1) تحويل الأحرف الكبيرة إلى صغيرة (لاتيني).
- *  2) إزالة التشكيل (حركات/شدة/تنوين) وعلامات المد والتطويل.
- *  3) توحيد أشكال الألف: أ إ آ ٱ ← ا
- *  4) توحيد الياء والألف المقصورة: ى ← ي
- *  5) توحيد التاء المربوطة: ة ← ه
- *  6) تحويل الأرقام العربية-الهندية إلى ASCII: ١٢٣ ← 123
- *
- * ملاحظة: هذه السياسة تُطبَّق على الكلمات المخزَّنة والمستطلَعة معاً
- * لضمان تطابق الاستعلامات.
- */
+/** Arabic/Latin normalization is a search key, never the text inserted for the user. */
 object ArabicNormalizer {
-
     fun normalize(input: String): String {
         if (input.isEmpty()) return input
         val sb = StringBuilder(input.length)
         for (ch in input) {
             val c = when (ch) {
-                in '\u064B'..'\u0652' -> continue          // تشكيل
-                '\u0670' -> continue                        // أقصى صغر (superscript alef)
-                '\u0640' -> continue                        // التطويل tatweel
-                '\u0621' -> '\u0621'                        // همزة (تبقى كما هي)
-                '\u0623', '\u0625', '\u0622', '\u0671' -> '\u0627' // أ إ آ ٱ ← ا
-                '\u0649' -> '\u064A'                        // ى ← ي
-                '\u0629' -> '\u0647'                        // ة ← ه
-                in '٠'..'٩' -> ('0' + (ch - '٠'))          // أرقام هندية ← ASCII
-                in '۰'..'۹' -> ('0' + (ch - '۰'))          // أرقام فارسية ← ASCII
+                in '\u064B'..'\u0652' -> continue
+                '\u0670' -> continue
+                '\u0640' -> continue
+                '\u0621' -> '\u0621'
+                '\u0623', '\u0625', '\u0622', '\u0671' -> '\u0627'
+                '\u0649' -> '\u064A'
+                '\u0629' -> '\u0647'
+                in '٠'..'٩' -> '0' + (ch - '٠')
+                in '۰'..'۹' -> '0' + (ch - '۰')
                 else -> ch
             }
             sb.append(c)
@@ -39,23 +30,22 @@ object ArabicNormalizer {
         return sb.toString().lowercase()
     }
 
-    /** هل الحرف حرف عربي/لاتيني صالح لكلمة؟ */
     fun isWordChar(ch: Char): Boolean =
-        ch.isLetter() || ch in '\u064B'..'\u0652' || ch == '\'' || ch == '-'
+        ch.isLetter() || ch in '\u064B'..'\u0652' || ch == '\'' || ch == '-' || ch == '’'
 
-    /** تقسيم نص إلى كلمات بعد التطبيع */
+    /** Original surface tokens used for display, learning and insertion. */
+    fun surfaceWords(text: String): List<String> =
+        text.split(Regex("\\s+|[^\\p{L}\\p{M}'-]+"))
+            .filter { it.length >= 2 && it.any { c -> c.isLetter() } }
+
+    /** Normalized tokens used only as search and learning keys. */
     fun words(text: String): List<String> =
-        normalize(text)
-            .split(Regex("\\s+|[^\\p{L}\\p{M}'-]+"))
+        surfaceWords(text).map(::normalize)
             .filter { it.length >= 2 && it.any { c -> c.isLetter() } }
 }
 
-/**
- * Trie للتنبؤ بالكلمات حسب البادئة — بحث O(معطول) دون اتصال (§3.5).
- * تنفيذ خالٍ من Android ليسهل اختباره كوحدة (توصية §9).
- */
+/** Prefix trie; access is synchronized because settings and IME can share it. */
 class Trie {
-
     private class Node {
         val children = HashMap<Char, Node>()
         var isWord = false
@@ -64,29 +54,24 @@ class Trie {
 
     private val root = Node()
 
+    @Synchronized
     fun insert(word: String, count: Int = 1) {
         if (word.isEmpty()) return
         var node = root
-        for (ch in word) {
-            node = node.children.getOrPut(ch) { Node() }
-        }
+        for (ch in word) node = node.children.getOrPut(ch) { Node() }
         node.isWord = true
         node.count += count
     }
 
-    /** كلمات تبدأ بالبادئة مرتَّبة تنازلياً بالتكرار */
+    @Synchronized
     fun suggest(prefix: String, limit: Int): List<String> {
-        if (prefix.isEmpty()) return emptyList()
+        if (prefix.isEmpty() || limit <= 0) return emptyList()
         var node = root
-        for (ch in prefix) {
-            node = node.children[ch] ?: return emptyList()
-        }
-        val results = ArrayList<Pair<String, Int>>(limit + 1)
+        for (ch in prefix) node = node.children[ch] ?: return emptyList()
+        val results = ArrayList<Pair<String, Int>>()
         collect(node, StringBuilder(prefix), results)
-        return results
-            .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
-            .take(limit)
-            .map { it.first }
+        return results.sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+            .take(limit).map { it.first }
     }
 
     private fun collect(node: Node, path: StringBuilder, out: MutableList<Pair<String, Int>>) {
@@ -98,17 +83,18 @@ class Trie {
         }
     }
 
+    @Synchronized
     fun size(): Int {
         var n = 0
         fun walk(node: Node) {
             if (node.isWord) n++
-            node.children.values.forEach { walk(it) }
+            node.children.values.forEach(::walk)
         }
         walk(root)
         return n
     }
 
-    /** إفراغ الذاكرة بالكامل (لحذف القاموس الشخصي §3.5) */
+    @Synchronized
     fun clear() {
         root.children.clear()
         root.isWord = false
@@ -116,104 +102,136 @@ class Trie {
     }
 }
 
-/**
- * المتنبّئ المحلي: يدمج Trie وN-grams (ثنائيات) على Room (§3.5).
- * — التعلم معطَّل تلقائياً في الحقول الحساسة (تصل الخدمة إشارة العزل).
- * — يتيح حذف القاموس الشخصي بالكامل من شاشة الإعدادات.
- */
+/** Local Room/Trie/bigram predictor with independent learning and suggestion switches. */
 class LocalPredictor(context: Context) {
-
     private val db = DictionaryDatabase.get(context)
     private val trie = Trie()
+    private val displayForms = Collections.synchronizedMap(HashMap<String, String>())
+    private val loadMutex = Mutex()
 
-    @Volatile
-    private var learningEnabled = true
+    @Volatile private var learningEnabled = true
+    @Volatile private var suggestionsEnabled = true
+    @Volatile private var loaded = false
 
-    @Volatile
-    private var loaded = false
-
-    /**
-     * تحميل القاموس في الذاكرة مرة واحدة (أثناء بدء الإدخال).
-     * الاستعلام من القاعدة على IO، وإدراج Trie على الخيط الفوقي
-     * لتجنّب أي وصول متزامن غير محمي للـ Trie.
-     */
     suspend fun ensureLoaded() {
-        if (loaded) return
-        val top = withContext(Dispatchers.IO) { db.wordDao().top(MAX_WORDS) }
-        for (w in top) trie.insert(w.word, w.count)
-        loaded = true
+        loadMutex.withLock {
+            if (loaded) return@withLock
+            val top = withContext(Dispatchers.IO) { db.wordDao().top(MAX_WORDS) }
+            for (word in top) {
+                displayForms[word.word] = word.displayWord.ifBlank { word.word }
+                trie.insert(word.word, word.count)
+            }
+            loaded = true
+        }
     }
 
     fun setLearningEnabled(enabled: Boolean) {
         learningEnabled = enabled
     }
 
-    /** اقتراحات بالبادئة الحالية */
+    fun setSuggestionsEnabled(enabled: Boolean) {
+        suggestionsEnabled = enabled
+    }
+
+    private fun displayForm(normalized: String, fallback: String? = null): String {
+        val display = fallback?.takeIf { it.isNotBlank() }
+            ?: displayForms[normalized]
+            ?: normalized
+        displayForms[normalized] = display
+        return display
+    }
+
     suspend fun suggestForPrefix(prefixRaw: String, limit: Int = 4): List<String> {
+        if (!suggestionsEnabled || limit <= 0) return emptyList()
         val prefix = ArabicNormalizer.normalize(prefixRaw)
-        if (prefix.length < 1) return emptyList()
-        if (!loaded) ensureLoaded()
-        // نبدأ من الذاكرة (سريع) ثم نكمل من القاعدة للكلمات غير المحمّلة
-        val fromTrie = trie.suggest(prefix, limit)
+        if (prefix.isEmpty()) return emptyList()
+        ensureLoaded()
+        if (!suggestionsEnabled) return emptyList()
+        val fromTrie = trie.suggest(prefix, limit).map { displayForm(it) }
         if (fromTrie.size >= limit) return fromTrie
         val fromDb = withContext(Dispatchers.IO) {
-            db.wordDao().byPrefix(prefix, limit)
-                .map { ArabicNormalizer.normalize(it.word) }
-                .distinct()
-                .filter { it.startsWith(prefix) }
-        }
+            db.wordDao().byPrefix(prefix, limit * 2)
+        }.map { displayForm(it.word, it.displayWord) }
+            .distinct()
+            .filter { ArabicNormalizer.normalize(it).startsWith(prefix) }
         return (fromTrie + fromDb).distinct().take(limit)
     }
 
-    /** الكلمات التالية المتوقعة بعد كلمة سابقة (N-grams) */
     suspend fun suggestNextWord(previousRaw: String, limit: Int = 3): List<String> {
-        val prev = ArabicNormalizer.normalize(previousRaw)
-        if (prev.isEmpty()) return emptyList()
-        return withContext(Dispatchers.IO) {
-            db.bigramDao().topNext(prev, limit).map { it.next }
+        if (!suggestionsEnabled || limit <= 0) return emptyList()
+        val previous = ArabicNormalizer.normalize(previousRaw)
+        if (previous.isEmpty()) return emptyList()
+        ensureLoaded()
+        if (!suggestionsEnabled) return emptyList()
+        val rows = withContext(Dispatchers.IO) {
+            db.bigramDao().topNext(previous, limit).map { bigram ->
+                bigram to db.wordDao().find(bigram.next)?.displayWord
+            }
         }
+        return rows.map { (bigram, display) -> displayForm(bigram.next, display) }
+            .distinct().take(limit)
     }
 
-    /** تعلّم نص مُلتزم به (يُستدعى عند وجود فاصل/نهاية كلمة) */
+    /** Learn committed surface text while retaining its original display spelling. */
     suspend fun learnCommitted(text: String, previousWord: String?) {
         if (!learningEnabled) return
-        val words = ArabicNormalizer.words(text)
-        if (words.isEmpty()) return
-
-        val prev = previousWord?.let { ArabicNormalizer.normalize(it) }
+        val candidates = ArabicNormalizer.surfaceWords(text)
+            .map { surface -> surface to ArabicNormalizer.normalize(surface) }
+            .filter { (_, normalized) ->
+                normalized.length >= 2 && normalized.any { it.isLetter() }
+            }
+        if (candidates.isEmpty()) return
+        val previous = previousWord
+            ?.let { ArabicNormalizer.surfaceWords(it).lastOrNull() }
+            ?.let { ArabicNormalizer.normalize(it) }
             ?.takeIf { it.isNotEmpty() }
 
         withContext(Dispatchers.IO) {
+            if (!learningEnabled) return@withContext
             val now = System.currentTimeMillis()
-            for (w in words) {
-                val existing = db.wordDao().find(w)
+            for ((surface, normalized) in candidates) {
+                val existing = db.wordDao().find(normalized)
                 if (existing == null) {
-                    db.wordDao().insert(WordEntity(w, 1, now))
+                    db.wordDao().insert(
+                        WordEntity(
+                            word = normalized,
+                            count = 1,
+                            lastUsed = now,
+                            displayWord = surface
+                        )
+                    )
                 } else {
-                    db.wordDao().increment(w, now)
+                    db.wordDao().increment(normalized, surface, now)
                 }
             }
-            if (prev != null) {
-                for (w in words) {
-                    val inserted = db.bigramDao().insert(BigramEntity(prev = prev, next = w))
-                    if (inserted == -1L) db.bigramDao().increment(prev, w)
+            if (previous != null) {
+                for ((_, normalized) in candidates) {
+                    val inserted = db.bigramDao().insert(
+                        BigramEntity(prev = previous, next = normalized)
+                    )
+                    if (inserted == -1L) db.bigramDao().increment(previous, normalized)
                 }
             }
         }
-        // إدراج Trie على خيط المستدعي (الرئيسي) لتفادي سباقات الوصول
-        for (w in words) trie.insert(w)
+        if (!learningEnabled) return
+        for ((surface, normalized) in candidates) {
+            displayForms[normalized] = surface
+            trie.insert(normalized)
+        }
     }
 
     suspend fun wordCount(): Int = withContext(Dispatchers.IO) { db.wordDao().count() }
 
-    /** حذف القاموس الشخصي (§3.5) */
     suspend fun clearDictionary() {
-        withContext(Dispatchers.IO) {
-            db.wordDao().clear()
-            db.bigramDao().clear()
+        loadMutex.withLock {
+            withContext(Dispatchers.IO) {
+                db.wordDao().clear()
+                db.bigramDao().clear()
+            }
+            trie.clear()
+            displayForms.clear()
+            loaded = false
         }
-        trie.clear()
-        synchronized(this) { loaded = false }
     }
 
     companion object {

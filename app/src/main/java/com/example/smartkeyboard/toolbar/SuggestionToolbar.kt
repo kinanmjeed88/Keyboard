@@ -2,6 +2,7 @@ package com.example.smartkeyboard.toolbar
 
 import android.content.Context
 import android.graphics.Paint
+import android.text.TextUtils
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -27,6 +28,7 @@ class SuggestionToolbar @JvmOverloads constructor(
     /** (الأداة، لغة الترجمة — تُملأ لاحقة فقط لـ TRANSLATE) */
     var onOpenAi: (() -> Unit)? = null
     var onClipboardAction: (() -> Unit)? = null
+    var onClipboardAiAction: (() -> Unit)? = null
 
     private val chipContainer: LinearLayout
     private val aiToolsButton: TextView
@@ -34,6 +36,7 @@ class SuggestionToolbar @JvmOverloads constructor(
     private val suggestionsScroll: View
 
     private var clipboardChipVisible = false
+    private var clipboardPreview: String = ""
     private var lastSuggestions: List<String> = emptyList()
     private var messageActive = false
     private val hideMessageRunnable = Runnable { showMessageInternal(null) }
@@ -56,10 +59,18 @@ class SuggestionToolbar @JvmOverloads constructor(
         renderChips()
     }
 
+    /** Keep the writing-tools affordance visible but make its availability explicit. */
+    fun setAiToolsEnabled(enabled: Boolean) {
+        aiToolsButton.isEnabled = enabled
+        aiToolsButton.alpha = if (enabled) 1f else 0.45f
+    }
+
     /** إظهار/إخفاء إجراء الحافظة «رد ذكي» (§3.2) */
-    fun setClipboardActionVisible(visible: Boolean) {
-        if (clipboardChipVisible == visible) return
+    fun setClipboardActionVisible(visible: Boolean, preview: String = "") {
+        val normalizedPreview = if (visible) preview else ""
+        if (clipboardChipVisible == visible && clipboardPreview == normalizedPreview) return
         clipboardChipVisible = visible
+        clipboardPreview = normalizedPreview
         renderChips()
     }
 
@@ -71,23 +82,40 @@ class SuggestionToolbar @JvmOverloads constructor(
         suggestionsScroll.visibility = VISIBLE
         chipContainer.removeAllViews()
 
-        if (clipboardChipVisible && lastSuggestions.isEmpty()) {
-            chipContainer.addView(
-                buildChip(
-                    context.getString(R.string.clipboard_reply_chip),
-                    R.drawable.bg_chip_clipboard
-                ) { onClipboardAction?.invoke() }
+        if (clipboardChipVisible) {
+            val preview = clipboardPreview.lineSequence().firstOrNull()?.trim().orEmpty()
+            val label = if (preview.isEmpty()) {
+                context.getString(R.string.clipboard_paste_chip)
+            } else {
+                context.getString(R.string.clipboard_paste_preview, preview.take(28))
+            }
+            val chip = buildChip(label, R.drawable.bg_chip_clipboard,
+                onClick = { onClipboardAction?.invoke() },
+                onLongClick = { onClipboardAiAction?.invoke() }
             )
+            chip.maxWidth = (180 * resources.displayMetrics.density).toInt()
+            chip.ellipsize = TextUtils.TruncateAt.END
+            chip.contentDescription = context.getString(R.string.clipboard_chip_description)
+            chipContainer.addView(chip)
         }
-        for (s in lastSuggestions.take(MAX_SUGGESTIONS)) {
-            val suggestion = buildChip(s, R.drawable.bg_chip) { onSuggestionSelected?.invoke(s) }
-            suggestion.background = null
+        val suggestionLimit = if (clipboardChipVisible) MAX_SUGGESTIONS - 1 else MAX_SUGGESTIONS
+        for (s in lastSuggestions.take(suggestionLimit)) {
+            val suggestion = buildChip(
+                s,
+                R.drawable.bg_chip,
+                onClick = { onSuggestionSelected?.invoke(s) }
+            )
             suggestion.textSize = 18f
             chipContainer.addView(suggestion, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
     }
 
-    private fun buildChip(text: String, bgRes: Int, onClick: () -> Unit): TextView {
+    private fun buildChip(
+        text: String,
+        bgRes: Int,
+        onClick: () -> Unit,
+        onLongClick: (() -> Unit)? = null
+    ): TextView {
         val tv = TextView(context).apply {
             this.text = text
             setTextColor(context.getColor(R.color.chip_text))
@@ -100,6 +128,12 @@ class SuggestionToolbar @JvmOverloads constructor(
             isSingleLine = true
             maxLines = 1
             setOnClickListener { onClick() }
+            if (onLongClick != null) {
+                setOnLongClickListener {
+                    onLongClick.invoke()
+                    true
+                }
+            }
         }
         val lp = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
         lp.marginEnd = (6 * resources.displayMetrics.density).toInt()
@@ -144,7 +178,7 @@ class SuggestionToolbar @JvmOverloads constructor(
     // ————— قائمة أدوات الذكاء (§3.1–3.4) —————
 
     companion object {
-        private const val MAX_SUGGESTIONS = 3
+        const val MAX_SUGGESTIONS = 3
     }
 }
 

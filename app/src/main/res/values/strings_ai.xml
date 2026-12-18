@@ -8,6 +8,9 @@
     <string name="cancel">إلغاء</string>
     <string name="regenerate">إعادة توليد</string>
     <string name="clipboard_reply_chip">رد ذكي على الحافظة</string>
+    <string name="clipboard_paste_chip">لصق النص المنسوخ</string>
+    <string name="clipboard_paste_preview">لصق: %1$s</string>
+    <string name="clipboard_chip_description">لصق النص المنسوخ. اضغط مطولاً للرد عليه بالذكاء الاصطناعي.</string>
     <string name="generating">جارٍ التوليد…</string>
     <string name="error_no_clipboard">لا يوجد نص صالح في الحافظة.</string>
     <string name="error_sensitive_field">لا يمكن تنفيذ الذكاء الاصطناعي في حقل حساس.</string>

@@ -1,11 +1,7 @@
 package com.example.smartkeyboard.keyboard
 
-/**
- * تعريفات صفوف لوحة المفاتيح — العربية والإنجليزية وصف الأرقام والرموز.
- * تطبيق المتطلبات §3.12 (صف أرقام ثابت) و§3.13 (تبديل اللغة والحروف الثانوية).
- */
+/** Logical key rows for Arabic, English, numbers and secondary symbols. */
 object Layouts {
-
     const val LANG_AR = "ar"
     const val LANG_EN = "en"
 
@@ -20,39 +16,20 @@ object Layouts {
         val kind: Kind = Kind.CHAR,
         val output: String = label,
         val weight: Float = 1f,
-        /** خيارات الضغط المطول (حروف ثانوية وهمزات — §3.13) */
         val secondaries: List<String> = emptyList(),
-        /** مفتاح خاص يُلوَّن بلون مختلف */
         val isSpecial: Boolean = kind != Kind.CHAR && kind != Kind.SPACE,
         val isAccent: Boolean = kind == Kind.ENTER
     )
 
-    // ————————————————— العربي —————————————————
-
+    // Arabic rows are listed in reading order (right to left on screen).
     private val AR_ROW1 = listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح", "ج")
     private val AR_ROW2 = listOf("ش", "س", "ي", "ب", "ل", "ا", "ت", "ن", "م", "ك", "ط")
     private val AR_ROW3 = listOf("ذ", "ء", "ؤ", "ر", "ى", "ة", "و", "ز", "ظ", "د")
-
-    /** الحروف الثانوية والهمزات عبر الضغط المطول (§3.13) */
-    private fun arSecondaries(letter: String): List<String> = when (letter) {
-        "ا" -> listOf("أ", "إ", "آ", "ٱ", "ـ")
-        "و" -> listOf("ؤ")
-        "ي" -> listOf("ئ", "ى")
-        "ه" -> listOf("ة")
-        "د" -> listOf("ذ")
-        "ت" -> listOf("ـّ")
-        "ز" -> listOf("ـْ")
-        "ل" -> listOf("لا", "لآ", "لأ", "لإ")
-        else -> emptyList()
-    }
-
-    // ————————————————— الإنكليزي —————————————————
 
     private val EN_ROW1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
     private val EN_ROW2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
     private val EN_ROW3 = listOf("z", "x", "c", "v", "b", "n", "m")
 
-    /** رموز صف الأرقام عند الضغط المطول (§3.12) */
     private val DIGIT_SECONDARIES = mapOf(
         "1" to listOf("!"), "2" to listOf("@"), "3" to listOf("#"),
         "4" to listOf("$"), "5" to listOf("%"), "6" to listOf("^"),
@@ -60,90 +37,142 @@ object Layouts {
         "0" to listOf(")")
     )
 
-    private fun arDigits(): List<String> =
-        listOf("١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩", "٠")
+    private val DIACRITICS = listOf("ً", "ٌ", "ٍ", "َ", "ُ", "ِ", "ّ", "ْ", "ـ")
 
-    private fun enDigits(): List<String> =
-        listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+    private fun arDigits(): List<String> = listOf("١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩", "٠")
+    private fun enDigits(): List<String> = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 
-    /** تحويل رقم ASCII إلى نسقه العربي-الهندي عند تفعيل نسق ١٢٣ (§3.12) */
-    fun toArabicIndic(text: String): String = buildString {
-        for (c in text) {
-            append(
-                when (c) {
-                    in '0'..'9' -> '٠' + (c - '0')
-                    else -> c
-                }
-            )
-        }
+    private fun arSecondaries(letter: String): List<String> = when (letter) {
+        "ء" -> listOf("أ", "إ", "ؤ", "ئ")
+        "ا" -> listOf("أ", "إ", "آ", "ٱ")
+        "ؤ" -> listOf("و", "ء")
+        "ئ" -> listOf("ي", "ء")
+        "و" -> listOf("ؤ")
+        "ي" -> listOf("ئ", "ى")
+        "ى" -> listOf("ي")
+        "ه" -> listOf("ة")
+        "ة" -> listOf("ه")
+        "د" -> listOf("ذ")
+        "ذ" -> listOf("د")
+        "ر" -> listOf("ز")
+        "ز" -> listOf("ر", "ژ")
+        "س" -> listOf("ش", "ص")
+        "ش" -> listOf("س")
+        "ص" -> listOf("س", "ض")
+        "ض" -> listOf("ص", "ظ")
+        "ط" -> listOf("ظ")
+        "ظ" -> listOf("ط", "ض")
+        "ع" -> listOf("غ")
+        "غ" -> listOf("ع")
+        "ح" -> listOf("خ")
+        "خ" -> listOf("ح")
+        "ل" -> listOf("لا", "لآ", "لأ", "لإ")
+        else -> emptyList()
     }
 
-    // ————————————————— البناء —————————————————
+    private fun enSecondaries(letter: String): List<String> = when (letter) {
+        "a" -> listOf("á", "à", "â", "ä", "ã", "å")
+        "e" -> listOf("é", "è", "ê", "ë")
+        "i" -> listOf("í", "ì", "î", "ï")
+        "o" -> listOf("ó", "ò", "ô", "ö", "õ")
+        "u" -> listOf("ú", "ù", "û", "ü")
+        "y" -> listOf("ý", "ÿ")
+        "c" -> listOf("ç")
+        "n" -> listOf("ñ")
+        "s" -> listOf("ß")
+        else -> emptyList()
+    }
 
-    /**
-     * بناء صفوف الكيبورد الحالية.
-     * @param pageLetters false = صفحة الرموز (زر 123/ABC)
-     * @param shift حالة shift للإنكليزية (الحروف الكبيرة)
-     */
+    private fun symbolSecondaries(symbol: String, lang: String): List<String> = when (symbol) {
+        "!" -> listOf("¡", "？")
+        "?" -> listOf("！", "؟")
+        "؟" -> listOf("?", "！")
+        "." -> listOf("…", "•")
+        "," -> listOf("،", ";")
+        "،" -> listOf(",", "؛")
+        ";" -> listOf("؛", ":")
+        "؛" -> listOf(";", "،")
+        "(" -> listOf("[", "{")
+        ")" -> listOf("]", "}")
+        "[" -> listOf("(", "{")
+        "]" -> listOf(")", "}")
+        "-" -> listOf("—", "–", "_")
+        "_" -> listOf("-", "—")
+        "+" -> listOf("±", "=")
+        "=" -> listOf("≠", "+")
+        "/" -> listOf("\\", "÷")
+        "\\" -> listOf("/", "÷")
+        else -> if (lang == LANG_AR && symbol == ":") listOf("؛") else emptyList()
+    }
+
+    fun toArabicIndic(text: String): String = buildString {
+        for (c in text) append(if (c in '0'..'9') '٠' + (c - '0') else c)
+    }
+
     fun buildRows(
         lang: String,
         pageLetters: Boolean,
         showNumberRow: Boolean,
         arabicNumerals: Boolean,
-        shift: Boolean
+        shift: Boolean,
+        capsLock: Boolean = false,
+        enterLabel: String = "↵"
     ): List<List<KeyDef>> {
         val rows = mutableListOf<List<KeyDef>>()
-
-        // صف الأرقام الثابت أعلى الحروف (§3.12)
         if (showNumberRow) {
             val digits = if (arabicNumerals) arDigits() else enDigits()
-            rows += digits.mapIndexed { i, d ->
+            rows += digits.mapIndexed { index, digit ->
+                val asciiDigit = if (index == 9) "0" else (index + 1).toString()
                 KeyDef(
-                    id = "num_$i",
-                    label = d,
-                    output = d,
-                    // رموز مساندة (!@#…) لكلا نسقي الأرقام
-                    secondaries = DIGIT_SECONDARIES[((i + 1) % 10).toString()] ?: emptyList()
+                    id = "num_$index",
+                    label = digit,
+                    output = digit,
+                    secondaries = DIGIT_SECONDARIES[asciiDigit].orEmpty()
                 )
             }
         }
-
-        if (pageLetters) {
-            rows += letterRows(lang, shift)
+        rows += if (pageLetters) {
+            letterRows(lang, shift || capsLock, capsLock)
         } else {
-            rows += symbolRows(lang)
+            symbolRows(lang)
         }
-
-        // الصف السفلي: أدوات + مسافة + أدوات (§3.13 التبديل، §3.6 الإيموجي، §3.11 الصوت)
-        rows += bottomRow(lang, pageLetters, arabicNumerals)
+        rows += bottomRow(lang, pageLetters, arabicNumerals, enterLabel.ifBlank { "↵" })
         return rows
     }
 
-    private fun letterRows(lang: String, shift: Boolean): List<List<KeyDef>> {
+    private fun letterRows(lang: String, shift: Boolean, capsLock: Boolean): List<List<KeyDef>> {
         return if (lang == LANG_AR) {
             listOf(
                 AR_ROW1.map { charKey(it, arSecondaries(it)) },
                 AR_ROW2.map { charKey(it, arSecondaries(it)) },
-                AR_ROW3.map { charKey(it, arSecondaries(it)) } +
-                    KeyDef("backspace", "⌫", Kind.BACKSPACE, weight = 1.78f, isSpecial = true)
+                AR_ROW3.map { charKey(it, arSecondaries(it)) } + backspace()
             )
         } else {
             listOf(
-                EN_ROW1.map { charKey(if (shift) it.uppercase() else it) },
-                EN_ROW2.map { charKey(if (shift) it.uppercase() else it) },
+                EN_ROW1.map { englishCharKey(it, shift) },
+                EN_ROW2.map { englishCharKey(it, shift) },
                 listOf(
                     KeyDef(
-                        "shift", "⇧", Kind.SHIFT,
-                        weight = 1.6f, isSpecial = true
+                        "shift", if (capsLock) "⇪" else "⇧", Kind.SHIFT,
+                        weight = 1.6f, isSpecial = true, isAccent = shift
                     )
-                ) + EN_ROW3.map { charKey(if (shift) it.uppercase() else it) } +
-                    KeyDef("backspace", "⌫", Kind.BACKSPACE, weight = 1.78f, isSpecial = true)
+                ) + EN_ROW3.map { englishCharKey(it, shift) } + backspace()
             )
         }
     }
 
+    private fun backspace() = KeyDef(
+        "backspace", "⌫", Kind.BACKSPACE, weight = 1.78f, isSpecial = true
+    )
+
     private fun charKey(label: String, secondaries: List<String> = emptyList()): KeyDef =
         KeyDef(id = "k_$label", label = label, output = label, secondaries = secondaries)
+
+    private fun englishCharKey(label: String, shift: Boolean): KeyDef {
+        val displayed = if (shift) label.uppercase() else label
+        val secondaries = enSecondaries(label).map { if (shift) it.uppercase() else it }
+        return charKey(displayed, secondaries)
+    }
 
     private fun symbolRows(lang: String): List<List<KeyDef>> {
         val row1 = listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")")
@@ -154,14 +183,18 @@ object Layouts {
             listOf("`", "~", "<", ">", "/", "?", ";", "'", "\"")
         }
         return listOf(
-            row1.map { charKey(it) },
-            row2.map { charKey(it) },
-            row3.map { charKey(it) } +
-                KeyDef("backspace", "⌫", Kind.BACKSPACE, weight = 1.78f, isSpecial = true)
+            row1.map { charKey(it, symbolSecondaries(it, lang)) },
+            row2.map { charKey(it, symbolSecondaries(it, lang)) },
+            row3.map { charKey(it, symbolSecondaries(it, lang)) } + backspace()
         )
     }
 
-    private fun bottomRow(lang: String, pageLetters: Boolean, arabicNumerals: Boolean): List<KeyDef> {
+    private fun bottomRow(
+        lang: String,
+        pageLetters: Boolean,
+        arabicNumerals: Boolean,
+        enterLabel: String
+    ): List<KeyDef> {
         val pageLabel = if (pageLetters) {
             if (arabicNumerals) "١٢٣" else "123"
         } else {
@@ -170,12 +203,17 @@ object Layouts {
         val comma = if (lang == LANG_AR) "،" else ","
         val spaceLabel = if (lang == LANG_AR) "العربية" else "English"
         return listOf(
-            KeyDef("page", if (pageLetters) "$pageLabel؟" else pageLabel, Kind.SWITCH_PAGE, weight = 1.5f),
-            KeyDef("comma", comma),
+            KeyDef("page", pageLabel, Kind.SWITCH_PAGE, weight = 1.5f),
+            KeyDef("comma", comma, secondaries = symbolSecondaries(comma, lang)),
             KeyDef("lang", "◎", Kind.SWITCH_LANGUAGE, weight = 1.2f),
-            KeyDef("space", spaceLabel, Kind.SPACE, output = " ", weight = 4f),
-            KeyDef("period", "."),
-            KeyDef("enter", "✓", Kind.ENTER, weight = 1.5f)
+            KeyDef(
+                "space", spaceLabel, Kind.SPACE, output = " ", weight = 4f,
+                secondaries = if (lang == LANG_AR) DIACRITICS else emptyList()
+            ),
+            KeyDef("period", ".", secondaries = symbolSecondaries(".", lang)),
+            // Enter has no secondary output: its action must always be resolved
+            // from EditorInfo rather than bypassed by a popup.
+            KeyDef("enter", enterLabel, Kind.ENTER, weight = 1.5f)
         )
     }
 }

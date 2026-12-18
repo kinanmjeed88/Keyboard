@@ -271,10 +271,21 @@ private fun SettingsScreen(
 
     var showNumberRow by remember { mutableStateOf(settings.showNumberRow) }
     var arabicNumerals by remember { mutableStateOf(settings.arabicNumerals) }
+    var learningEnabled by remember { mutableStateOf(settings.learningEnabled) }
+    var suggestionsEnabled by remember { mutableStateOf(settings.suggestionsEnabled) }
+    var aiToolsEnabled by remember { mutableStateOf(settings.aiToolsEnabled) }
+    var clipboardQuickActionEnabled by remember { mutableStateOf(settings.clipboardQuickActionEnabled) }
+    var autoProofreadEnabled by remember { mutableStateOf(settings.autoProofreadEnabled) }
+    var clipboardHistoryEnabled by remember { mutableStateOf(secure.historyEnabled) }
     androidx.compose.runtime.DisposableEffect(settings) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
             showNumberRow = settings.showNumberRow
             arabicNumerals = settings.arabicNumerals
+            learningEnabled = settings.learningEnabled
+            suggestionsEnabled = settings.suggestionsEnabled
+            aiToolsEnabled = settings.aiToolsEnabled
+            clipboardQuickActionEnabled = settings.clipboardQuickActionEnabled
+            autoProofreadEnabled = settings.autoProofreadEnabled
         }
         settings.observe(listener)
         onDispose { settings.stopObserving(listener) }
@@ -544,8 +555,24 @@ private fun SettingsScreen(
                         }
                     }) { Text("حذف القاموس") }
                 }
+                SettingsSwitchRow(
+                    label = "التعلم من الكلمات المكتملة",
+                    checked = learningEnabled,
+                    onCheckedChange = {
+                        learningEnabled = it
+                        settings.learningEnabled = it
+                    }
+                )
+                SettingsSwitchRow(
+                    label = "إظهار الاقتراحات المحلية",
+                    checked = suggestionsEnabled,
+                    onCheckedChange = {
+                        suggestionsEnabled = it
+                        settings.suggestionsEnabled = it
+                    }
+                )
                 Text(
-                    "الكلمات المتعلَّمة محلياً لا تغادر جهازك.",
+                    "الكلمات المتعلَّمة محلياً لا تغادر جهازك. إيقاف التعلم لا يوقف الكتابة أو الحذف.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -565,8 +592,42 @@ private fun SettingsScreen(
 
             // ————————————— 6) الخصوصية —————————————
             SectionCard(title = "الخصوصية والأمان") {
+                SettingsSwitchRow(
+                    label = "أدوات الذكاء الاصطناعي للكتابة",
+                    checked = aiToolsEnabled,
+                    onCheckedChange = {
+                        aiToolsEnabled = it
+                        settings.aiToolsEnabled = it
+                    }
+                )
+                SettingsSwitchRow(
+                    label = "شريحة اللصق السريع من الحافظة",
+                    checked = clipboardQuickActionEnabled,
+                    onCheckedChange = {
+                        clipboardQuickActionEnabled = it
+                        settings.clipboardQuickActionEnabled = it
+                    }
+                )
+                SettingsSwitchRow(
+                    label = "حفظ سجل الحافظة مشفّرًا على الجهاز",
+                    checked = clipboardHistoryEnabled,
+                    onCheckedChange = {
+                        clipboardHistoryEnabled = it
+                        secure.historyEnabled = it
+                    }
+                )
+                SettingsSwitchRow(
+                    label = "التدقيق التلقائي عند علامات الترقيم",
+                    checked = autoProofreadEnabled,
+                    onCheckedChange = {
+                        autoProofreadEnabled = it
+                        settings.autoProofreadEnabled = it
+                    }
+                )
                 Text(
-                    "لا تُرسَل النصوص أو الحافظة إلى الإنترنت إلا بإجراء مباشر منك، " +
+                    "التدقيق التلقائي Off افتراضيًا. عند تفعيله صراحةً، قد تُرسَل الجملة الحالية إلى خادم AI " +
+                        "بعد علامة ترقيم مهلة قصيرة، ولا يعمل في الحقول الحساسة أو الرافضة للاقتراحات والتعلم. " +
+                        "بقية أدوات AI يدوية، ولا تُرسَل النصوص أو الحافظة إلا بإجراء مباشر منك. " +
                         "ولا تُسجَّل المفاتيح أو النصوص في سجلات النظام.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
