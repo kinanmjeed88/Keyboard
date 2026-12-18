@@ -164,6 +164,8 @@ class KeyboardView @JvmOverloads constructor(
             arabicNumerals = arabicNumerals,
             shift = shift
         )
+        // A language, page or numeral change does not necessarily trigger onSizeChanged.
+        computePlaced()
         requestLayout()
         invalidate()
     }

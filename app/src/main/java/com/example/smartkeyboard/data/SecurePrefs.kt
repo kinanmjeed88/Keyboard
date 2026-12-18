@@ -1,6 +1,7 @@
 package com.example.smartkeyboard.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -47,15 +48,24 @@ class SecurePrefs(context: Context) {
     val modelName: String
         get() = prefs.getString("model_name", "gpt-4o-mini") ?: "gpt-4o-mini"
 
+    // Non-secret UI values share one observable store across activity and IME instances.
+    private val heights = context.getSharedPreferences("keyboard_heights", Context.MODE_PRIVATE)
+
     fun getKeyboardHeightDp(orientation: Int): Int {
         val key = if (orientation == Configuration.ORIENTATION_LANDSCAPE) "h_land" else "h_port"
         val defaultHeight = if (orientation == Configuration.ORIENTATION_LANDSCAPE) 210 else 280
-        return prefs.getInt(key, defaultHeight).coerceIn(180, 420)
+        return heights.getInt(key, prefs.getInt(key, defaultHeight)).coerceIn(180, 420)
     }
+
+    fun observeHeight(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        heights.registerOnSharedPreferenceChangeListener(listener)
+
+    fun stopObservingHeight(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        heights.unregisterOnSharedPreferenceChangeListener(listener)
 
     fun setKeyboardHeightDp(orientation: Int, dp: Int) {
         val key = if (orientation == Configuration.ORIENTATION_LANDSCAPE) "h_land" else "h_port"
-        prefs.edit().putInt(key, dp.coerceIn(180, 420)).apply()
+        heights.edit().putInt(key, dp.coerceIn(180, 420)).apply()
     }
 
     fun removeKey() {
@@ -70,6 +80,12 @@ class SecurePrefs(context: Context) {
 class AppSettings(context: Context) {
 
     private val prefs = context.getSharedPreferences("smart_kb_settings", Context.MODE_PRIVATE)
+
+    fun observe(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+
+    fun stopObserving(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
 
     /** "auto" | "dark" | "light" — الوثيقة §3.8 */
     var themeMode: String

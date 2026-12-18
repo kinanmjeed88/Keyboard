@@ -8,6 +8,18 @@ internal object ChatEndpoint {
         .filterNot { it in "\u200e\u200f\u200b\ufeff" }
         .trim()
 
+    // Infer locally only. Generic sk- tokens are shared by unrelated providers.
+    fun detectBaseUrl(value: String): String? {
+        val key = token(value)
+        return when {
+            key.startsWith("nvapi-") -> "https://integrate.api.nvidia.com/v1"
+            key.startsWith("sk-or-v1-") -> "https://openrouter.ai/api/v1"
+            key.startsWith("gsk_") -> "https://api.groq.com/openai/v1"
+            key.startsWith("sk-proj-") -> "https://api.openai.com/v1"
+            else -> null
+        }
+    }
+
     fun model(value: String) = value.trim().replace(Regex("""\s*/\s*"""), "/")
 
     fun models(value: String): String? = resolve(value)?.let {

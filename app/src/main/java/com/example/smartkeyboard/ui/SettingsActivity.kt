@@ -271,12 +271,18 @@ private fun SettingsScreen(
 
     var showNumberRow by remember { mutableStateOf(settings.showNumberRow) }
     var arabicNumerals by remember { mutableStateOf(settings.arabicNumerals) }
-    var heightDp by remember {
-        mutableStateOf(
-            secure.getKeyboardHeightDp(
-                android.content.res.Configuration.ORIENTATION_PORTRAIT
-            ).toFloat()
-        )
+    val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
+    var heightDp by remember(orientation) {
+        mutableStateOf(secure.getKeyboardHeightDp(orientation).toFloat())
+    }
+    androidx.compose.runtime.DisposableEffect(orientation, secure) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "h_land" || key == "h_port") {
+                heightDp = secure.getKeyboardHeightDp(orientation).toFloat()
+            }
+        }
+        secure.observeHeight(listener)
+        onDispose { secure.stopObservingHeight(listener) }
     }
     var wordCount by remember { mutableStateOf<Int?>(null) }
     var testText by remember { mutableStateOf("") }
@@ -324,7 +330,13 @@ private fun SettingsScreen(
                 OutlinedTextField(
                     enabled = !testing && !loadingModels,
                     value = apiKey,
-                    onValueChange = { apiKey = it; keySaved = false },
+                    onValueChange = { value ->
+                        apiKey = value
+                        keySaved = false
+                        val detected = ChatEndpoint.detectBaseUrl(value).orEmpty()
+                        if (detected != baseUrl) modelName = ""
+                        baseUrl = detected
+                    },
                     label = { Text("مفتاح API") },
                     singleLine = true,
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -336,8 +348,15 @@ private fun SettingsScreen(
                 OutlinedTextField(
                     enabled = !testing && !loadingModels,
                     value = baseUrl,
-                    onValueChange = { baseUrl = it; keySaved = false },
+                    onValueChange = { baseUrl = it; keySaved = false; modelName = "" },
                     label = { Text("عنوان الخادم (HTTPS)") },
+                    supportingText = {
+                        Text(when {
+                            baseUrl.isBlank() -> "أدخل عنوان الخادم يدوياً إذا لم يُكتشف من المفتاح."
+                            baseUrl == ChatEndpoint.detectBaseUrl(apiKey) -> "تعرّفنا على الخادم من بادئة المفتاح. راجع العنوان قبل الاتصال."
+                            else -> "تحقق من أن هذا الخادم تابع لمزوّد مفتاحك."
+                        })
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -350,7 +369,7 @@ private fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 connectionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                OutlinedButton(enabled = !testing && !loadingModels, onClick = {
+                OutlinedButton(enabled = !testing && !loadingModels && apiKey.isNotBlank() && baseUrl.isNotBlank(), onClick = {
                     connectionError = null
                     loadingModels = true
                     scope.launch {
@@ -483,7 +502,7 @@ private fun SettingsScreen(
                     onValueChange = { heightDp = it },
                     onValueChangeFinished = {
                         secure.setKeyboardHeightDp(
-                            android.content.res.Configuration.ORIENTATION_PORTRAIT,
+                            orientation,
                             heightDp.toInt()
                         )
                     },

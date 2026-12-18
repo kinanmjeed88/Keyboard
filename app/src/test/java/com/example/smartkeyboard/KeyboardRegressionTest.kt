@@ -21,6 +21,15 @@ class KeyboardRegressionTest {
         }
     }
 
+    @Test fun detectsOnlyDistinctProviderPrefixes() {
+        assertEquals("https://integrate.api.nvidia.com/v1", ChatEndpoint.detectBaseUrl("Bearer nvapi-test"))
+        assertEquals("https://openrouter.ai/api/v1", ChatEndpoint.detectBaseUrl("sk-or-v1-test"))
+        assertEquals("https://api.groq.com/openai/v1", ChatEndpoint.detectBaseUrl("gsk_test"))
+        assertEquals("https://api.openai.com/v1", ChatEndpoint.detectBaseUrl("sk-proj-test"))
+        assertNull(ChatEndpoint.detectBaseUrl("sk-ambiguous"))
+        assertNull(ChatEndpoint.detectBaseUrl(""))
+    }
+
     @Test fun chatConfiguration() {
         assertEquals("test-token", ChatEndpoint.token(" Bearer test-token\u200f "))
         val host = "https://integrate.api.nvidia.com"
