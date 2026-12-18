@@ -1,6 +1,7 @@
 package com.example.smartkeyboard.dictionary
 
 import android.content.Context
+import com.example.smartkeyboard.data.KeyboardDataEvents
 import java.util.Collections
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -246,6 +247,7 @@ class LocalPredictor(context: Context) {
             displayForms.clear()
             loaded = false
         }
+        KeyboardDataEvents.notifyDataChanged()
     }
 
     companion object {

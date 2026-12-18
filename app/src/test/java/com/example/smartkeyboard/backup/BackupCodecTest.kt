@@ -6,62 +6,61 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class BackupCryptoTest {
-    private val password = "correct-horse-بطارية"
+class BackupCodecTest {
 
     @Test
-    fun roundTripPreservesLearningClipsAndSettingsWithoutApiKey() {
+    fun roundTripIsPortableReadableUtf8JsonWithoutSecretsOrPassword() {
         val payload = samplePayload()
-        val portableJson = BackupCodec.encode(payload).decodeToString()
-        assertFalse(portableJson.contains("apiKey"))
-        assertFalse(portableJson.contains("api_key"))
-        assertFalse(portableJson.contains("sk-must-never-be-exported"))
+        val bytes = BackupCodec.encode(payload)
+        val json = bytes.decodeToString()
 
-        val encrypted = BackupCrypto.encrypt(payload, password)
-        assertTrue(encrypted.size < BackupPolicy.MAX_FILE_BYTES)
-        assertEquals(payload, BackupCrypto.decrypt(encrypted, password))
+        assertTrue(json.startsWith("{"))
+        assertTrue(json.contains("مدرسة"))
+        assertTrue(json.contains("clipboard"))
+        assertFalse(json.contains("password"))
+        assertFalse(json.contains("encrypted"))
+        assertFalse(json.contains("apiKey"))
+        assertFalse(json.contains("api_key"))
+        assertFalse(json.contains("sk-must-never-be-exported"))
+        assertEquals(payload, BackupCodec.decode(bytes))
         assertEquals("first line\nsecond line", payload.clipboard.entries.first().text)
     }
 
     @Test
-    fun wrongPasswordIsRejected() {
-        val encrypted = BackupCrypto.encrypt(samplePayload(), password)
-        val error = assertThrows(BackupException::class.java) {
-            BackupCrypto.decrypt(encrypted, "definitely-wrong-password")
-        }
-        assertEquals(BackupException.Reason.WRONG_PASSWORD_OR_CORRUPT, error.reason)
-    }
-
-    @Test
-    fun ciphertextAndAuthenticatedHeaderTamperingAreRejected() {
-        val encrypted = BackupCrypto.encrypt(samplePayload(), password)
-        val ciphertextTamper = encrypted.copyOf()
-        ciphertextTamper[ciphertextTamper.lastIndex] = (ciphertextTamper.last().toInt() xor 1).toByte()
-        val ciphertextError = assertThrows(BackupException::class.java) {
-            BackupCrypto.decrypt(ciphertextTamper, password)
-        }
-        assertEquals(BackupException.Reason.WRONG_PASSWORD_OR_CORRUPT, ciphertextError.reason)
-
-        val headerTamper = encrypted.copyOf()
-        headerTamper[10] = (headerTamper[10].toInt() xor 1).toByte() // salt, covered by AAD
-        val headerError = assertThrows(BackupException::class.java) {
-            BackupCrypto.decrypt(headerTamper, password)
-        }
-        assertEquals(BackupException.Reason.WRONG_PASSWORD_OR_CORRUPT, headerError.reason)
-    }
-
-    @Test
-    fun trailingBytesAndWeakPasswordsAreRejected() {
-        val encrypted = BackupCrypto.encrypt(samplePayload(), password)
+    fun trailingBytesAndTruncatedJsonAreRejected() {
+        val bytes = BackupCodec.encode(samplePayload())
         val trailingError = assertThrows(BackupException::class.java) {
-            BackupCrypto.decrypt(encrypted + byteArrayOf(0), password)
+            BackupCodec.decode(bytes + byteArrayOf(0))
         }
         assertEquals(BackupException.Reason.INVALID_FORMAT, trailingError.reason)
 
-        val passwordError = assertThrows(BackupException::class.java) {
-            BackupCrypto.decrypt(encrypted, "short")
+        val truncatedError = assertThrows(BackupException::class.java) {
+            BackupCodec.decode(bytes.copyOf(bytes.size - 8))
         }
-        assertEquals(BackupException.Reason.INVALID_PASSWORD, passwordError.reason)
+        assertEquals(BackupException.Reason.INVALID_FORMAT, truncatedError.reason)
+    }
+
+    @Test
+    fun malformedUtf8UnknownFieldsAndOldVersionsAreRejected() {
+        val utf8Error = assertThrows(BackupException::class.java) {
+            BackupCodec.decode(byteArrayOf(0xC3.toByte(), 0x28))
+        }
+        assertEquals(BackupException.Reason.INVALID_FORMAT, utf8Error.reason)
+
+        val json = BackupCodec.encode(samplePayload()).decodeToString()
+        val unknown = json.replaceFirst("{", "{\"unexpected\":true,")
+        val unknownError = assertThrows(BackupException::class.java) {
+            BackupCodec.decode(unknown.encodeToByteArray())
+        }
+        assertEquals(BackupException.Reason.INVALID_FORMAT, unknownError.reason)
+
+        val old = json.replace("\"formatVersion\":${BackupPolicy.FORMAT_VERSION}",
+            "\"formatVersion\":1")
+        val payload = BackupCodec.decode(old.encodeToByteArray())
+        val versionError = assertThrows(BackupException::class.java) {
+            BackupValidator.validate(payload)
+        }
+        assertEquals(BackupException.Reason.UNSUPPORTED_VERSION, versionError.reason)
     }
 
     @Test

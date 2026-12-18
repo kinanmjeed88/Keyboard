@@ -65,9 +65,7 @@ data class SettingsBackup(
 )
 
 object BackupPolicy {
-    const val FORMAT_VERSION = 1
-    const val MIN_PASSWORD_LENGTH = 12
-    const val MAX_PASSWORD_LENGTH = 256
+    const val FORMAT_VERSION = 2
     const val MAX_FILE_BYTES = 32 * 1024 * 1024
     const val MAX_WORDS = 20_000
     const val MAX_BIGRAMS = 50_000
@@ -75,8 +73,4 @@ object BackupPolicy {
     const val MAX_WORD_CHARS = 128
     const val MAX_CLIP_CHARS = 20_000
     const val MAX_TOTAL_CLIP_CHARS = 1_000_000
-    const val PBKDF2_ITERATIONS = 310_000
-    const val SALT_BYTES = 16
-    const val IV_BYTES = 12
-    const val GCM_TAG_BITS = 128
 }

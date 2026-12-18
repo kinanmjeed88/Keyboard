@@ -2,12 +2,14 @@ package com.example.smartkeyboard.ime
 
 import android.content.Context
 import android.view.Gravity
+import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.example.smartkeyboard.R
 import com.example.smartkeyboard.data.SecurePrefs
+import com.example.smartkeyboard.toolbar.PanelNavigation
 
 internal class ClipPanel(
     context: Context,
@@ -28,6 +30,8 @@ internal class ClipPanel(
         isClickable = true
         layoutDirection = View.LAYOUT_DIRECTION_RTL
         setBackgroundColor(context.getColor(R.color.kb_background))
+        addView(LayoutInflater.from(context).inflate(R.layout.view_panel_header, this, false))
+        PanelNavigation.bind(this, context.getString(R.string.clipboard_panel_title), close)
         addView(ScrollView(context).apply { addView(body) }, LayoutParams(-1, 0, 1f))
     }
 
@@ -46,7 +50,6 @@ internal class ClipPanel(
     fun render() {
         body.removeAllViews()
         body.addView(LinearLayout(context).apply {
-            action("‹ الحافظة") { close() }
             if (prefs.historyEnabled) {
                 action("مسح الأخير") { history.clearRecent() }
                 action(if (confirming) "تأكيد الحذف" else "إيقاف ومسح") {

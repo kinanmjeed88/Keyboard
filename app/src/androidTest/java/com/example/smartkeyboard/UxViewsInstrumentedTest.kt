@@ -1,0 +1,111 @@
+package com.example.smartkeyboard
+
+import android.content.Context
+import android.graphics.drawable.GradientDrawable
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.smartkeyboard.data.SecurePrefs
+import com.example.smartkeyboard.ime.ClipHistory
+import com.example.smartkeyboard.ime.ClipPanel
+import com.example.smartkeyboard.toolbar.AiPreviewCard
+import com.example.smartkeyboard.toolbar.PanelNavigation
+import com.example.smartkeyboard.toolbar.SuggestionToolbar
+import com.example.smartkeyboard.toolbar.ToolPanel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class UxViewsInstrumentedTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context: Context = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun suggestionStripShowsEightPlainWordsEvenWithClipboardChip() {
+        instrumentation.runOnMainSync {
+            val toolbar = SuggestionToolbar(context)
+            toolbar.setSuggestions((1..12).map { "word$it" })
+            val container = toolbar.findViewById<LinearLayout>(R.id.suggestions_chip_container)
+            assertEquals(8, container.childCount)
+
+            toolbar.setClipboardActionVisible(true, "new clip")
+            assertEquals(9, container.childCount) // one clipboard action + all eight suggestions
+            for (index in 1 until container.childCount) {
+                val suggestion = container.getChildAt(index) as TextView
+                assertEquals("word$index", suggestion.text.toString())
+                assertFalse("Suggestions must not retain a decorative chip shape",
+                    suggestion.background is GradientDrawable)
+            }
+
+            var dismissed = false
+            toolbar.onClipboardDismiss = { dismissed = true }
+            val hide = toolbar.findContentDescription(
+                context.getString(R.string.clipboard_hide_description)
+            )
+            assertNotNull(hide)
+            hide!!.performClick()
+            assertTrue(dismissed)
+        }
+    }
+
+    @Test
+    fun everyPanelHasAWorkingVisibleKeyboardReturnControl() {
+        instrumentation.runOnMainSync {
+            var toolClosed = false
+            val tools = ToolPanel(context, "أدوات", 3, emptyList()) { toolClosed = true }
+            tools.findViewById<View>(R.id.panel_back).performClick()
+            assertTrue(toolClosed)
+
+            val ime = LayoutInflater.from(context).inflate(R.layout.ime_layout, null)
+            val emoji = ime.findViewById<View>(R.id.emoji_panel)
+            var emojiClosed = false
+            PanelNavigation.bind(emoji, "Emoji") { emojiClosed = true }
+            emoji.findViewById<View>(R.id.panel_back).performClick()
+            assertTrue(emojiClosed)
+
+            val voice = LayoutInflater.from(context).inflate(R.layout.voice_panel, null)
+            var voiceClosed = false
+            PanelNavigation.bind(voice, "Voice") { voiceClosed = true }
+            voice.findViewById<View>(R.id.panel_back).performClick()
+            assertTrue(voiceClosed)
+
+            val preview = AiPreviewCard(context)
+            var previewClosed = false
+            preview.onCancel = { previewClosed = true }
+            preview.findViewById<View>(R.id.panel_back).performClick()
+            assertTrue(previewClosed)
+
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+            val prefs = SecurePrefs(context)
+            val history = ClipHistory(scope, prefs)
+            var clipsClosed = false
+            val clips = ClipPanel(context, history, prefs, {}, {}, { clipsClosed = true })
+            clips.findViewById<View>(R.id.panel_back).performClick()
+            assertTrue(clipsClosed)
+            scope.cancel()
+        }
+    }
+
+    private fun View.findContentDescription(description: String): View? {
+        if (contentDescription?.toString() == description) return this
+        if (this is ViewGroup) {
+            for (index in 0 until childCount) {
+                getChildAt(index).findContentDescription(description)?.let { return it }
+            }
+        }
+        return null
+    }
+}

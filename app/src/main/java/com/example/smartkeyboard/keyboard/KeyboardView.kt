@@ -532,10 +532,18 @@ class KeyboardView @JvmOverloads constructor(
         val popupW = row.measuredWidth
         val popupH = row.measuredHeight
 
-        val x = key.visual.left.roundToInt()
-            .coerceIn(0, (width - popupW).coerceAtLeast(0))
-        val yAbove = (key.visual.top - popupH - 4 * density).roundToInt()
-        val y = yAbove.coerceAtLeast(0)
+        val gap = 4 * density
+        val placement = SecondaryPopupPolicy.place(
+            keyLeft = key.visual.left,
+            keyTop = key.visual.top,
+            keyRight = key.visual.right,
+            keyBottom = key.visual.bottom,
+            popupWidth = popupW,
+            popupHeight = popupH,
+            viewWidth = width,
+            viewHeight = height,
+            gap = gap
+        )
 
         val win = PopupWindow(row, popupW.coerceAtLeast(1), popupH.coerceAtLeast(1), true)
         win.isOutsideTouchable = true
@@ -549,15 +557,12 @@ class KeyboardView @JvmOverloads constructor(
         popup = win
         val location = IntArray(2)
         getLocationOnScreen(location)
-        val below = (key.visual.bottom + 4 * density).roundToInt()
-            .coerceAtMost((height - popupH).coerceAtLeast(0))
-        val actualY = if (yAbove >= 0) yAbove else below
         try {
             win.showAtLocation(
                 this,
                 Gravity.NO_GRAVITY,
-                location[0] + x,
-                location[1] + actualY
+                location[0] + placement.x,
+                location[1] + placement.y
             )
         } catch (_: RuntimeException) {
             dismissPopup()

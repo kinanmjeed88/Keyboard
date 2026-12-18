@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
 import com.example.smartkeyboard.data.AppSettings
+import com.example.smartkeyboard.data.KeyboardDataEvents
 import com.example.smartkeyboard.data.AppSettingsSnapshot
 import com.example.smartkeyboard.data.ClipboardStorage
 import com.example.smartkeyboard.data.SecurePrefs
@@ -23,20 +24,23 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** SAF-based portable backup with authenticated input, bounded reads and verified writes. */
+/** SAF-based portable plain-JSON backup with bounded reads and verified writes. */
 class BackupRepository(context: Context) {
     private val appContext = context.applicationContext
     private val secure = SecurePrefs(appContext)
     private val settings = AppSettings(appContext)
     private val database = DictionaryDatabase.get(appContext)
 
-    suspend fun export(uri: Uri, password: String) = withContext(Dispatchers.IO) {
+    suspend fun export(uri: Uri) = withContext(Dispatchers.IO) {
         val payload = createSnapshot()
         BackupValidator.validate(payload)
-        val envelope = BackupCrypto.encrypt(payload, password)
+        val bytes = BackupCodec.encode(payload)
+        if (bytes.size > BackupPolicy.MAX_FILE_BYTES) {
+            throw BackupException(BackupException.Reason.FILE_TOO_LARGE)
+        }
         try {
             try {
-                writeBytes(uri, envelope)
+                writeBytes(uri, bytes)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: BackupException) {
@@ -48,32 +52,25 @@ class BackupRepository(context: Context) {
             // A successful export must be readable back, not merely written without errors.
             try {
                 val readBack = readBytes(uri)
-                try {
-                    val verified = BackupCrypto.decrypt(readBack, password)
-                    BackupValidator.validate(verified)
-                    if (verified != payload) exportVerificationFailed()
-                } finally {
-                    readBack.fill(0)
-                }
+                val verified = BackupCodec.decode(readBack)
+                BackupValidator.validate(verified)
+                if (verified != payload) exportVerificationFailed()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: BackupException) {
                 if (error.reason == BackupException.Reason.EXPORT_VERIFICATION_FAILED) throw error
-                throw BackupException(
-                    BackupException.Reason.EXPORT_VERIFICATION_FAILED,
-                    error
-                )
+                throw BackupException(BackupException.Reason.EXPORT_VERIFICATION_FAILED, error)
             } catch (error: Exception) {
                 throw BackupException(BackupException.Reason.EXPORT_VERIFICATION_FAILED, error)
             }
         } finally {
-            envelope.fill(0)
+            bytes.fill(0)
         }
     }
 
-    /** Decrypts, authenticates, parses and validates everything before returning a preview. */
-    suspend fun read(uri: Uri, password: String): BackupPayload = withContext(Dispatchers.IO) {
-        val envelope = try {
+    /** Parses and validates the complete plain-JSON payload before returning a preview. */
+    suspend fun read(uri: Uri): BackupPayload = withContext(Dispatchers.IO) {
+        val bytes = try {
             readBytes(uri)
         } catch (error: BackupException) {
             throw error
@@ -83,11 +80,11 @@ class BackupRepository(context: Context) {
             throw BackupException(BackupException.Reason.IO_ERROR)
         }
         try {
-            val payload = BackupCrypto.decrypt(envelope, password)
+            val payload = BackupCodec.decode(bytes)
             BackupValidator.validate(payload)
             payload
         } finally {
-            envelope.fill(0)
+            bytes.fill(0)
         }
     }
 
@@ -136,13 +133,13 @@ class BackupRepository(context: Context) {
                         }
                     } catch (rollbackError: Throwable) {
                         error.addSuppressed(rollbackError)
-                        BackupRestoreEvents.notifyDataChanged()
+                        KeyboardDataEvents.notifyDataChanged()
                         throw BackupException(
                             BackupException.Reason.RESTORE_ROLLBACK_FAILED,
                             rollbackError
                         )
                     }
-                    BackupRestoreEvents.notifyDataChanged()
+                    KeyboardDataEvents.notifyDataChanged()
                 }
                 if (error is CancellationException) throw error
                 if (error is BackupException &&
@@ -152,7 +149,7 @@ class BackupRepository(context: Context) {
                 }
                 throw BackupException(BackupException.Reason.RESTORE_VERIFICATION_FAILED, error)
             }
-            BackupRestoreEvents.notifyDataChanged()
+            KeyboardDataEvents.notifyDataChanged()
         }
     }
 
@@ -298,8 +295,8 @@ class BackupRepository(context: Context) {
         throw BackupException(BackupException.Reason.RESTORE_VERIFICATION_FAILED)
 
     companion object {
-        const val MIME_TYPE = "application/octet-stream"
-        const val FILE_EXTENSION = "skbackup"
+        const val MIME_TYPE = "application/json"
+        const val FILE_EXTENSION = "json"
 
         fun defaultFileName(): String {
             val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())

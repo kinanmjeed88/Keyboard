@@ -2,6 +2,7 @@ package com.example.smartkeyboard
 
 import android.content.Context
 import android.content.res.Configuration
+import android.net.Uri
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,11 +22,13 @@ import com.example.smartkeyboard.data.SecurePrefs
 import com.example.smartkeyboard.dictionary.BigramEntity
 import com.example.smartkeyboard.dictionary.DictionaryDatabase
 import com.example.smartkeyboard.dictionary.WordEntity
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -81,6 +84,34 @@ class BackupRestoreInstrumentedTest {
         secure.saveConnection(previousSecure.apiKey, previousSecure.baseUrl, previousSecure.modelName)
         secure.setKeyboardHeightDp(Configuration.ORIENTATION_PORTRAIT, previousSecure.portraitHeight)
         secure.setKeyboardHeightDp(Configuration.ORIENTATION_LANDSCAPE, previousSecure.landscapeHeight)
+    }
+
+    @Test
+    fun exportIsReadablePlainJsonAndReadBackRequiresNoPassword() = runBlocking {
+        database.wordDao().insert(WordEntity("مدرسه", 2, 10L, "مدرسة"))
+        secure.saveConnection("device-secret", "https://example.com/v1", "model")
+        assertTrue(secure.writeClipData(clipJson("نص عربي")))
+        val file = File(context.cacheDir, "plain-backup-test.json")
+        val uri = Uri.fromFile(file)
+        try {
+            repository.export(uri)
+
+            val json = file.readText(Charsets.UTF_8)
+            assertTrue(json.startsWith("{"))
+            assertTrue(json.contains("مدرسة"))
+            assertTrue(json.contains("نص عربي"))
+            assertFalse(json.contains("password"))
+            assertFalse(json.contains("encrypted"))
+            assertFalse(json.contains("apiKey"))
+            assertFalse(json.contains("device-secret"))
+
+            val restored = repository.read(uri)
+            assertEquals(BackupPolicy.FORMAT_VERSION, restored.formatVersion)
+            assertEquals("مدرسة", restored.dictionary.words.single().displayWord)
+            assertEquals("نص عربي", restored.clipboard.entries.single().text)
+        } finally {
+            file.delete()
+        }
     }
 
     @Test

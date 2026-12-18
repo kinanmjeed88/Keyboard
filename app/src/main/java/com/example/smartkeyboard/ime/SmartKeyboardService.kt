@@ -16,10 +16,10 @@ import com.example.smartkeyboard.ai.AiTask
 import com.example.smartkeyboard.ai.AiTool
 import com.example.smartkeyboard.ai.TRANSLATE_LANGUAGES
 import com.example.smartkeyboard.ai.TONE_PRESETS
-import com.example.smartkeyboard.backup.BackupRestoreEvents
 import com.example.smartkeyboard.toolbar.ToolPanel
 import com.example.smartkeyboard.toolbar.ToolPanel.Action
 import com.example.smartkeyboard.data.AppSettings
+import com.example.smartkeyboard.data.KeyboardDataEvents
 import com.example.smartkeyboard.data.SecurePrefs
 import com.example.smartkeyboard.dictionary.ArabicNormalizer
 import com.example.smartkeyboard.dictionary.LocalPredictor
@@ -28,6 +28,7 @@ import com.example.smartkeyboard.keyboard.KeyboardView
 import com.example.smartkeyboard.keyboard.Layouts
 import com.example.smartkeyboard.toolbar.AiPreviewCard
 import com.example.smartkeyboard.toolbar.SuggestionToolbar
+import com.example.smartkeyboard.toolbar.PanelNavigation
 import com.example.smartkeyboard.ui.PermissionProxyActivity
 import com.example.smartkeyboard.voice.VoiceHelper
 import kotlinx.coroutines.CancellationException
@@ -57,7 +58,9 @@ class SmartKeyboardService : InputMethodService() {
     private var tools: ToolPanel? = null
     private var clipPanel: ClipPanel? = null
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java)!! }
+    private val clipboardChipPolicy = ClipboardChipPolicy()
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        clipboardChipPolicy.onNewClipboardItem()
         captureClip()
         updateClipboardChip()
     }
@@ -72,6 +75,7 @@ class SmartKeyboardService : InputMethodService() {
     private var keyboard: KeyboardView? = null
     private var keyboardContainer: FrameLayout? = null
     private var emojiPicker: EmojiPickerView? = null
+    private var emojiPanel: View? = null
     private var previewCard: AiPreviewCard? = null
 
     private var editorPolicy = InputHelper.Policy()
@@ -177,7 +181,7 @@ class SmartKeyboardService : InputMethodService() {
         history = ClipHistory(serviceScope, prefs)
         history.onChange = { clipPanel?.render() }
         serviceScope.launch {
-            BackupRestoreEvents.dataChanged.collect {
+            KeyboardDataEvents.dataChanged.collect {
                 try {
                     predictor.reload()
                 } catch (error: CancellationException) {
@@ -192,7 +196,7 @@ class SmartKeyboardService : InputMethodService() {
             }
         }
         serviceScope.launch {
-            BackupRestoreEvents.dataChanged.collect {
+            KeyboardDataEvents.dataChanged.collect {
                 try {
                     history.reload()
                 } catch (error: CancellationException) {
@@ -236,6 +240,7 @@ class SmartKeyboardService : InputMethodService() {
         val kv: KeyboardView = view.findViewById(R.id.keyboard_view)
         val cont: FrameLayout = view.findViewById(R.id.keyboard_container)
         val emoji: EmojiPickerView = view.findViewById(R.id.emoji_picker)
+        val emojiPanelView: View = view.findViewById(R.id.emoji_panel)
         val card: AiPreviewCard = view.findViewById(R.id.preview_card)
 
         closeTools()
@@ -245,6 +250,12 @@ class SmartKeyboardService : InputMethodService() {
         keyboard = kv
         keyboardContainer = cont
         emojiPicker = emoji
+        emojiPanel = emojiPanelView
+        PanelNavigation.bind(
+            emojiPanelView,
+            getString(R.string.emoji_panel_title),
+            onBack = { setEmojiVisible(false) }
+        )
         previewCard = card
 
         kv.isHapticFeedbackEnabled = appSettings.haptics
@@ -266,6 +277,7 @@ class SmartKeyboardService : InputMethodService() {
             true
         }
         tb.onClipboardAction = { pasteClipboard() }
+        tb.onClipboardDismiss = { dismissClipboardChip() }
         tb.onClipboardAiAction = { startAiTask(AiTask.ReplyToClipboard) }
 
         card.onApply = { applyAiResult() }
@@ -310,6 +322,7 @@ class SmartKeyboardService : InputMethodService() {
 
     private fun showPanel(title: String, columns: Int, actions: List<Action>) {
         val container = keyboardContainer ?: return
+        dismissClipboardChip()
         setEmojiVisible(false)
         val items = actions.map { action ->
             Action(action.symbol, action.label) { closeTools(); action.run() }
@@ -536,7 +549,7 @@ class SmartKeyboardService : InputMethodService() {
             refreshSuggestions()
         } else {
             toolbar?.setSuggestions(emptyList())
-            toolbar?.setClipboardActionVisible(false)
+            dismissClipboardChip()
         }
     }
 
@@ -549,10 +562,11 @@ class SmartKeyboardService : InputMethodService() {
         selStart = newStart
         selEnd = newEnd
         if (!inputViewActive) return
+        if (newEnd > oldEnd && oldEnd >= 0) dismissClipboardChip()
         if (isSensitiveField) {
             cancelSuggestionWork()
             toolbar?.setSuggestions(emptyList())
-            toolbar?.setClipboardActionVisible(false)
+            dismissClipboardChip()
             return
         }
         if (composingStart >= 0) {
@@ -608,7 +622,7 @@ class SmartKeyboardService : InputMethodService() {
         closeClips()
         closeVoice()
         toolbar?.setSuggestions(emptyList())
-        toolbar?.setClipboardActionVisible(false)
+        dismissClipboardChip()
         super.onFinishInputView(finishingInput)
     }
 
@@ -620,7 +634,7 @@ class SmartKeyboardService : InputMethodService() {
         cancelAsyncWork()
         resetAiState()
         toolbar?.setSuggestions(emptyList())
-        toolbar?.setClipboardActionVisible(false)
+        dismissClipboardChip()
         super.onFinishInput()
     }
 
@@ -633,7 +647,7 @@ class SmartKeyboardService : InputMethodService() {
         closeClips()
         closeVoice()
         toolbar?.setSuggestions(emptyList())
-        toolbar?.setClipboardActionVisible(false)
+        dismissClipboardChip()
         super.onWindowHidden()
     }
 
@@ -661,7 +675,7 @@ class SmartKeyboardService : InputMethodService() {
             toolbar?.setSuggestions(emptyList())
         }
         if (policy.clipboardBlocked) {
-            toolbar?.setClipboardActionVisible(false)
+            dismissClipboardChip()
             if (clipPanel != null) closeClips()
         }
         if (policy.automaticAiBlocked) {
@@ -823,6 +837,7 @@ class SmartKeyboardService : InputMethodService() {
             ic.endBatchEdit()
         }
         keyboard?.onCharacterCommitted()
+        dismissClipboardChip()
         lastSuggestions = emptyList()
         currentPrefix = null
         toolbar?.setSuggestions(emptyList())
@@ -841,6 +856,7 @@ class SmartKeyboardService : InputMethodService() {
         val ic = currentInputConnection ?: return
         ic.commitText(text, 1)
         keyboard?.onCharacterCommitted()
+        dismissClipboardChip()
         refreshSuggestions()
     }
 
@@ -849,14 +865,24 @@ class SmartKeyboardService : InputMethodService() {
         val text = getClipboardText()
         if (text.isBlank()) return
         commitKeyText(text, triggerAutoProof = false)
-        updateClipboardChip()
+        dismissClipboardChip()
+    }
+
+    private fun dismissClipboardChip() {
+        clipboardChipPolicy.dismiss()
+        toolbar?.setClipboardActionVisible(false)
     }
 
     private fun updateClipboardChip() {
         val tb = toolbar ?: return
-        val text = if (inputViewActive && !editorPolicy.clipboardBlocked &&
-            appSettings.clipboardQuickActionEnabled
-        ) getClipboardText() else ""
+        val mayShow = clipboardChipPolicy.shouldShow(
+            hasClipboardText = true,
+            inputViewActive = inputViewActive,
+            clipboardAllowed = !editorPolicy.clipboardBlocked,
+            quickActionEnabled = appSettings.clipboardQuickActionEnabled
+        )
+        // Avoid reading the clipboard at all while dismissed or in a restricted editor.
+        val text = if (mayShow) getClipboardText() else ""
         tb.setClipboardActionVisible(text.isNotBlank(), text)
     }
 
@@ -948,6 +974,7 @@ class SmartKeyboardService : InputMethodService() {
         }
         cancelSuggestionWork()
         toolbar?.setSuggestions(emptyList())
+        dismissClipboardChip()
         refreshSuggestions()
     }
 
@@ -962,17 +989,20 @@ class SmartKeyboardService : InputMethodService() {
             autoProofSuppressed = true
             autoProofJob?.cancel()
             ic.performEditorAction(action)
+            dismissClipboardChip()
             refreshSuggestions()
         }
     }
 
     private fun setEmojiVisible(visible: Boolean) {
+        if (visible) dismissClipboardChip()
         closeTools()
         closeClips()
         closeVoice()
         emojiVisible = visible
         keyboard?.visibility = if (visible) View.GONE else View.VISIBLE
-        emojiPicker?.visibility = if (visible) View.VISIBLE else View.GONE
+        emojiPicker?.visibility = View.VISIBLE
+        emojiPanel?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     // ————————————————— الصوت (§3.11) —————————————————
@@ -987,7 +1017,12 @@ class SmartKeyboardService : InputMethodService() {
         val container = keyboardContainer ?: return
         val panel = android.view.LayoutInflater.from(container.context)
             .inflate(R.layout.voice_panel, container, false)
-        panel.findViewById<View>(R.id.voice_close).setOnClickListener { closeVoice() }
+        PanelNavigation.bind(
+            panel,
+            getString(R.string.voice_panel_title),
+            onBack = { closeVoice() }
+        )
+        dismissClipboardChip()
         panel.findViewById<View>(R.id.voice_stop).setOnClickListener { voiceHelper?.stop() }
         panel.findViewById<View>(R.id.voice_delete).setOnClickListener { doBackspace() }
         panel.findViewById<View>(R.id.voice_options).setOnClickListener {
@@ -1066,6 +1101,7 @@ class SmartKeyboardService : InputMethodService() {
             return
         }
         val container = keyboardContainer ?: return
+        dismissClipboardChip()
         setEmojiVisible(false)
         captureClip()
         val panel = ClipPanel(container.context, history, prefs, ::captureClip, { text ->
@@ -1151,6 +1187,7 @@ class SmartKeyboardService : InputMethodService() {
                     } else {
                         lastAiResult = text
                         toolbar?.clearMessage()
+                        dismissClipboardChip()
                         previewCard?.showReady(target.fieldText, text)
                     }
                 }.onFailure { error ->
@@ -1297,6 +1334,7 @@ class SmartKeyboardService : InputMethodService() {
                 cursor = undo.start + newText.length
             )
         }
+        dismissClipboardChip()
         previewCard?.showApplied(target.fieldText, newText)
         toolbar?.clearMessage()
         refreshSuggestions()

@@ -72,6 +72,10 @@ interface WordDao {
 
     @Query("UPDATE words SET count = count + 1, lastUsed = :now, displayWord = :displayWord WHERE word = :word")
     suspend fun increment(word: String, displayWord: String, now: Long)
+
+    /** Import changes spelling/recency but never inflates a word's learned frequency. */
+    @Query("UPDATE words SET lastUsed = :now, displayWord = :displayWord WHERE word = :word")
+    suspend fun updateImportedDisplay(word: String, displayWord: String, now: Long)
 }
 
 @Dao

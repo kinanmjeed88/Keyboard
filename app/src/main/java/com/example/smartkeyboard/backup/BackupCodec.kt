@@ -1,12 +1,15 @@
 package com.example.smartkeyboard.backup
 
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
-/** Strict, versioned JSON representation; unknown fields are ignored only within version 1. */
+/** Strict, versioned, unencrypted UTF-8 JSON representation. */
 object BackupCodec {
     private val json = Json {
-        ignoreUnknownKeys = true
+        ignoreUnknownKeys = false
         encodeDefaults = true
         explicitNulls = false
         prettyPrint = false
@@ -19,7 +22,12 @@ object BackupCodec {
     }
 
     fun decode(bytes: ByteArray): BackupPayload = try {
-        json.decodeFromString(BackupPayload.serializer(), bytes.decodeToString())
+        val utf8 = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+        json.decodeFromString(BackupPayload.serializer(), utf8)
     } catch (_: Exception) {
         throw BackupException(BackupException.Reason.INVALID_FORMAT)
     }

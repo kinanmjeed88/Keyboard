@@ -3,6 +3,7 @@ package com.example.smartkeyboard.toolbar
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -26,14 +27,8 @@ internal class ToolPanel(context: Context, title: String, columns: Int,
         layoutDirection = View.LAYOUT_DIRECTION_RTL
         setBackgroundColor(context.getColor(R.color.kb_background))
         isClickable = true
-        addView(LinearLayout(context).apply {
-            addView(label("‹", 30f).apply {
-                contentDescription = "رجوع"
-                setOnClickListener { back() }
-            }, LayoutParams(dp(48), dp(48)))
-            addView(label(title, 17f), LayoutParams(0, dp(48), 1f))
-            addView(View(context), LayoutParams(dp(48), dp(48)))
-        })
+        addView(LayoutInflater.from(context).inflate(R.layout.view_panel_header, this, false))
+        PanelNavigation.bind(this, title, back)
         val rows = LinearLayout(context).apply { orientation = VERTICAL }
         actions.chunked(columns).forEach { group ->
             val row = LinearLayout(context).apply { weightSum = columns.toFloat() }

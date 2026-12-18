@@ -37,6 +37,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -67,7 +68,10 @@ import com.example.smartkeyboard.R
 import com.example.smartkeyboard.data.AppSettings
 import com.example.smartkeyboard.data.SecurePrefs
 import com.example.smartkeyboard.dictionary.LocalPredictor
+import com.example.smartkeyboard.dictionary.DictionaryFileException
+import com.example.smartkeyboard.dictionary.DictionaryFileImporter
 import com.example.smartkeyboard.ime.SmartKeyboardService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import com.example.smartkeyboard.ai.AiProvider
 import com.example.smartkeyboard.ai.ChatEndpoint
@@ -307,6 +311,56 @@ private fun SettingsScreen(
     }
     var wordCount by remember { mutableStateOf<Int?>(null) }
     var testText by remember { mutableStateOf("") }
+    var dictionaryImportBusy by remember { mutableStateOf(false) }
+    var dictionaryImportMessage by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    val dictionaryImporter = remember(context) { DictionaryFileImporter(context) }
+    val dictionaryImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                dictionaryImportBusy = true
+                dictionaryImportMessage = null
+                try {
+                    val result = dictionaryImporter.import(uri)
+                    var refreshFailed = false
+                    try {
+                        predictor.reload()
+                        wordCount = predictor.wordCount()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        refreshFailed = true
+                    }
+                    dictionaryImportMessage = if (refreshFailed) {
+                        "تم حفظ الكلمات، لكن تعذر تحديث العرض الحالي؛ أعد فتح الإعدادات." to false
+                    } else {
+                        "تمت الإضافة الذرية: ${result.added} جديدة، ${result.existing} مدمجة، " +
+                            "و${result.duplicateLines} سطر مكرر. الكلمات صارت متاحة للاقتراحات." to true
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    val message = when ((error as? DictionaryFileException)?.reason) {
+                        DictionaryFileException.Reason.INVALID_FORMAT ->
+                            "الملف يجب أن يكون UTF-8 صالحًا وبكلمة واحدة في كل سطر."
+                        DictionaryFileException.Reason.FILE_TOO_LARGE ->
+                            "الملف يتجاوز حدود الحجم أو عدد الأسطر أو الكلمات المسموحة."
+                        DictionaryFileException.Reason.EMPTY ->
+                            "الملف لا يحتوي كلمات صالحة."
+                        DictionaryFileException.Reason.IO_ERROR ->
+                            "تعذر قراءة الملف المحدد."
+                        DictionaryFileException.Reason.IMPORT_FAILED ->
+                            "فشلت الإضافة وتحققها؛ لم تُطبق أي تغييرات."
+                        null -> "تعذر استيراد القاموس."
+                    }
+                    dictionaryImportMessage = message to false
+                } finally {
+                    dictionaryImportBusy = false
+                }
+            }
+        }
+    }
 
     // تحميل عدّ الكلمات تلقائياً عند فتح الشاشة
     LaunchedEffect(Unit) { wordCount = predictor.wordCount() }
@@ -556,6 +610,31 @@ private fun SettingsScreen(
                             ).show()
                         }
                     }) { Text("حذف القاموس") }
+                }
+                OutlinedButton(
+                    enabled = !dictionaryImportBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        dictionaryImportMessage = null
+                        dictionaryImportLauncher.launch(arrayOf("*/*"))
+                    }
+                ) { Text("استيراد قاموس من ملف تختاره…") }
+                Text(
+                    "UTF-8، كلمة واحدة في كل سطر؛ تُتجاهل الأسطر الفارغة وتُدمج المكررات. " +
+                        "الدمج ذري ولا يحذف القاموس الحالي أو يغير تكرار الكلمات الموجودة.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (dictionaryImportBusy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                dictionaryImportMessage?.let { (message, succeeded) ->
+                    Text(
+                        message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (succeeded) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.error
+                    )
                 }
                 SettingsSwitchRow(
                     label = "التعلم من الكلمات المكتملة",
