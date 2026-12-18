@@ -41,8 +41,7 @@ class UxViewsInstrumentedTest {
             val toolbar = SuggestionToolbar(context)
             toolbar.setSuggestions((1..12).map { "word$it" })
             val container = toolbar.findViewById<LinearLayout>(R.id.suggestions_chip_container)
-            val secondary = toolbar.findViewById<LinearLayout>(R.id.suggestions_chip_container_secondary)
-            assertEquals(8, container.childCount + secondary.childCount)
+            assertEquals(8, container.childCount)
             val suggestionsRow = toolbar.findViewById<View>(R.id.suggestions_row)
             toolbar.setSuggestionStripVisible(false)
             assertEquals(View.GONE, suggestionsRow.visibility)
@@ -52,10 +51,8 @@ class UxViewsInstrumentedTest {
             assertEquals(View.VISIBLE, toolbar.visibility)
 
             toolbar.setClipboardActionVisible(true, "new clip")
-            assertEquals(9, container.childCount + secondary.childCount) // clipboard + eight suggestions
-            val suggestionViews = (0 until container.childCount).map { container.getChildAt(it) } +
-                (0 until secondary.childCount).map { secondary.getChildAt(it) }
-            val suggestions = suggestionViews.filterIsInstance<TextView>()
+            assertEquals(9, container.childCount) // clipboard + eight suggestions
+            val suggestions = (1 until container.childCount).map { container.getChildAt(it) as TextView }
             assertEquals((1..8).map { "word$it" }, suggestions.map { it.text.toString() })
             suggestions.forEach { suggestion ->
                 assertFalse("Suggestions must not retain a decorative chip shape",
@@ -106,13 +103,15 @@ class UxViewsInstrumentedTest {
                 View.MeasureSpec.makeMeasureSpec((120 * context.resources.displayMetrics.density).toInt(), View.MeasureSpec.AT_MOST)
             )
             val handle = toolbar.findViewById<View>(R.id.keyboard_resize_handle)
-            val strip = toolbar.findViewById<View>(R.id.suggestions_strip)
-            val leftSuggestions = toolbar.findViewById<View>(R.id.suggestions_scroll_secondary)
-            val rightSuggestions = toolbar.findViewById<View>(R.id.suggestions_scroll)
+            val area = toolbar.findViewById<View>(R.id.suggestions_area)
+            val suggestions = toolbar.findViewById<View>(R.id.suggestions_scroll)
             assertNotNull(handle)
             assertEquals((40 * context.resources.displayMetrics.density).toInt(), handle.measuredWidth)
-            assertEquals(leftSuggestions.measuredWidth, rightSuggestions.measuredWidth)
-            assertEquals(strip.measuredWidth / 2, leftSuggestions.measuredWidth + handle.measuredWidth / 2)
+            assertEquals(area.measuredWidth, suggestions.measuredWidth)
+            assertEquals(android.view.Gravity.CENTER,
+                (handle.layoutParams as android.widget.FrameLayout.LayoutParams).gravity)
+            assertEquals((71 * context.resources.displayMetrics.density).toInt(),
+                toolbar.visibleToolbarHeightPx())
 
             val panel = ToolPanel(context, "الأدوات", 3, listOf(
                 ToolPanel.Action("أ", "إجراء", {}, icon = R.drawable.ic_kb_ai)
@@ -193,15 +192,14 @@ class UxViewsInstrumentedTest {
             toolbar.setSuggestions(listOf("اقتراح"))
             toolbar.setClipboardActionVisible(true, "جملة تم نسخها")
             val container = toolbar.findViewById<LinearLayout>(R.id.suggestions_chip_container)
-            val secondary = toolbar.findViewById<LinearLayout>(R.id.suggestions_chip_container_secondary)
-            val childCount = container.childCount + secondary.childCount
+            val childCount = container.childCount
             assertEquals(2, childCount)
 
             toolbar.showCopyConfirmation()
 
             assertEquals(View.VISIBLE, toolbar.findViewById<View>(R.id.suggestions_scroll).visibility)
             assertEquals(View.INVISIBLE, toolbar.findViewById<View>(R.id.toolbar_message).visibility)
-            assertEquals(childCount, container.childCount + secondary.childCount)
+            assertEquals(childCount, container.childCount)
         }
     }
 

@@ -62,12 +62,12 @@ internal class ToolPanel(
                 setColorFilter(context.getColor(R.color.kb_accent))
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 setBackgroundResource(R.drawable.bg_tool_icon)
-                val iconPadding = dp(if (size >= 40) 8 else 5)
+                val iconPadding = dp(if (size >= 40) 7 else 4)
                 setPadding(iconPadding, iconPadding, iconPadding, iconPadding)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
         } else {
-            text(action.symbol, 17f, context.getColor(R.color.kb_accent)).apply {
+            text(action.symbol, 19f, context.getColor(R.color.kb_accent)).apply {
                 gravity = Gravity.CENTER
                 setTypeface(Typeface.DEFAULT, Typeface.BOLD)
                 setBackgroundResource(R.drawable.bg_tool_icon)

@@ -72,62 +72,38 @@
         android:paddingEnd="6dp">
 
         <FrameLayout
+            android:id="@+id/suggestions_area"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1">
 
-            <LinearLayout
-                android:id="@+id/suggestions_strip"
+            <HorizontalScrollView
+                android:id="@+id/suggestions_scroll"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:gravity="center_vertical"
-                android:layoutDirection="ltr"
-                android:orientation="horizontal">
+                android:fillViewport="false"
+                android:overScrollMode="ifContentScrolls"
+                android:scrollbars="none">
 
-                <HorizontalScrollView
-                    android:id="@+id/suggestions_scroll_secondary"
-                    android:layout_width="0dp"
+                <LinearLayout
+                    android:id="@+id/suggestions_chip_container"
+                    android:layout_width="wrap_content"
                     android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:fillViewport="false"
-                    android:overScrollMode="ifContentScrolls"
-                    android:scrollbars="none">
+                    android:gravity="center_vertical"
+                    android:layoutDirection="rtl"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
 
-                    <LinearLayout
-                        android:id="@+id/suggestions_chip_container_secondary"
-                        android:layout_width="wrap_content"
-                        android:layout_height="match_parent"
-                        android:gravity="center_vertical"
-                        android:layoutDirection="rtl"
-                        android:orientation="horizontal" />
-                </HorizontalScrollView>
+            <!-- A fixed visual/touch target; the single suggestion stream scrolls continuously underneath. -->
+            <com.example.smartkeyboard.toolbar.KeyboardResizeHandle
+                android:id="@+id/keyboard_resize_handle"
+                android:layout_width="40dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="center"
+                android:background="@color/toolbar_bg"
+                android:contentDescription="اسحب لتغيير ارتفاع لوحة المفاتيح" />
 
-                <com.example.smartkeyboard.toolbar.KeyboardResizeHandle
-                    android:id="@+id/keyboard_resize_handle"
-                    android:layout_width="40dp"
-                    android:layout_height="match_parent"
-                    android:contentDescription="اسحب لتغيير ارتفاع لوحة المفاتيح" />
-
-                <HorizontalScrollView
-                    android:id="@+id/suggestions_scroll"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:fillViewport="false"
-                    android:overScrollMode="ifContentScrolls"
-                    android:scrollbars="none">
-
-                    <LinearLayout
-                        android:id="@+id/suggestions_chip_container"
-                        android:layout_width="wrap_content"
-                        android:layout_height="match_parent"
-                        android:gravity="center_vertical"
-                        android:layoutDirection="rtl"
-                        android:orientation="horizontal" />
-                </HorizontalScrollView>
-            </LinearLayout>
-
-            <!-- Temporary status feedback spans both suggestion areas, not the handle. -->
+            <!-- Temporary status feedback uses the same full-width region. -->
             <TextView
                 android:id="@+id/toolbar_message"
                 android:layout_width="match_parent"
