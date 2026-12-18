@@ -1,23 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="@color/kb_background"
-    android:clickable="true" android:layoutDirection="ltr">
-    <TextView android:id="@+id/voice_close" android:layout_width="match_parent"
-        android:layout_height="48dp" android:gravity="center" android:textSize="19sp"
-        android:textColor="@color/kb_key_label" android:text="يُرجى قول أي شيء…      →" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:gravity="center_vertical">
-        <TextView android:id="@+id/voice_delete" android:layout_weight="1"
-            android:layout_width="0dp" android:layout_height="match_parent" android:text="⌫"
-            android:gravity="center" android:textSize="28sp" android:textColor="@color/kb_key_label" />
-        <ImageButton android:id="@+id/voice_stop" android:layout_width="88dp"
-            android:layout_height="88dp" android:background="@drawable/voice_circle"
-            android:src="@drawable/ic_kb_voice" android:scaleType="fitCenter"
-            android:padding="22dp" android:contentDescription="إنهاء الإملاء" />
-        <TextView android:id="@+id/voice_options" android:layout_weight="1"
-            android:layout_width="0dp" android:layout_height="match_parent" android:text="⚙"
-            android:gravity="center" android:textSize="28sp" android:textColor="@color/kb_key_label" />
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/kb_background"
+    android:clickable="true"
+    android:layoutDirection="ltr"
+    android:orientation="vertical">
+
+    <include layout="@layout/view_panel_header" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:padding="12dp"
+        android:text="يُرجى قول أي شيء…"
+        android:textColor="@color/kb_key_label"
+        android:textSize="17sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/voice_delete"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="حذف حرف"
+            android:gravity="center"
+            android:text="⌫"
+            android:textColor="@color/kb_key_label"
+            android:textSize="28sp" />
+
+        <ImageButton
+            android:id="@+id/voice_stop"
+            android:layout_width="88dp"
+            android:layout_height="88dp"
+            android:background="@drawable/voice_circle"
+            android:contentDescription="إنهاء الإملاء"
+            android:padding="22dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_kb_voice" />
+
+        <TextView
+            android:id="@+id/voice_options"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="إعدادات لوحة المفاتيح"
+            android:gravity="center"
+            android:text="⚙"
+            android:textColor="@color/kb_key_label"
+            android:textSize="28sp" />
     </LinearLayout>
-    <TextView android:layout_width="match_parent" android:layout_height="42dp"
-        android:gravity="center" android:textColor="@color/kb_key_label" android:text="الإملاء الصوتي" />
 </LinearLayout>

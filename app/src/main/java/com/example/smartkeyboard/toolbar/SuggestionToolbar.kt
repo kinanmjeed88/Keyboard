@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Paint
 import android.text.TextUtils
 import android.util.AttributeSet
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -11,13 +12,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.smartkeyboard.R
 
-/**
- * الشريط العلوي الثابت الارتفاع (§3.10):
- * — صف اقتراحات لا يختفي حتى عند خلو النص.
- * — زر «ذكاء اصطناعي» يفتح قائمة الأدوات (تدقيق/رد/اختصار/إثراء/ترجمة).
- * — رقاقة إجراء «رد ذكي» عند توفر نص في الحافظة (§3.2).
- * — حالة رسالة/تقدم تحل محل الرقاقات دون تغيير الارتفاع.
- */
+/** Fixed-height tools plus a plain, horizontally scrollable suggestion strip. */
 class SuggestionToolbar @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -25,10 +20,10 @@ class SuggestionToolbar @JvmOverloads constructor(
 ) : LinearLayout(context, attrs, defStyleAttr) {
 
     var onSuggestionSelected: ((String) -> Unit)? = null
-    /** (الأداة، لغة الترجمة — تُملأ لاحقة فقط لـ TRANSLATE) */
     var onOpenAi: (() -> Unit)? = null
     var onClipboardAction: (() -> Unit)? = null
     var onClipboardAiAction: (() -> Unit)? = null
+    var onClipboardDismiss: (() -> Unit)? = null
 
     private val chipContainer: LinearLayout
     private val aiToolsButton: TextView
@@ -48,24 +43,19 @@ class SuggestionToolbar @JvmOverloads constructor(
         aiToolsButton = findViewById(R.id.ai_tools_button)
         messageView = findViewById(R.id.toolbar_message)
         suggestionsScroll = findViewById(R.id.suggestions_scroll)
-
         aiToolsButton.setOnClickListener { onOpenAi?.invoke() }
     }
 
-    // ————— الاقتراحات —————
-
     fun setSuggestions(items: List<String>) {
-        lastSuggestions = items
+        lastSuggestions = SuggestionPolicy.sanitize(items)
         renderChips()
     }
 
-    /** Keep the writing-tools affordance visible but make its availability explicit. */
     fun setAiToolsEnabled(enabled: Boolean) {
         aiToolsButton.isEnabled = enabled
         aiToolsButton.alpha = if (enabled) 1f else 0.45f
     }
 
-    /** إظهار/إخفاء إجراء الحافظة «رد ذكي» (§3.2) */
     fun setClipboardActionVisible(visible: Boolean, preview: String = "") {
         val normalizedPreview = if (visible) preview else ""
         if (clipboardChipVisible == visible && clipboardPreview == normalizedPreview) return
@@ -75,7 +65,6 @@ class SuggestionToolbar @JvmOverloads constructor(
     }
 
     private fun renderChips() {
-        // لا نقتحم حالة رسالة/تقدم نشطة أو منتقي لغات مفتوح (§3.10 استقرار الشريط)
         if (messageActive) return
         removeCallbacks(hideMessageRunnable)
         messageView.visibility = GONE
@@ -89,30 +78,49 @@ class SuggestionToolbar @JvmOverloads constructor(
             } else {
                 context.getString(R.string.clipboard_paste_preview, preview.take(28))
             }
-            val chip = buildChip(label, R.drawable.bg_chip_clipboard,
-                onClick = { onClipboardAction?.invoke() },
-                onLongClick = { onClipboardAiAction?.invoke() }
-            )
-            chip.maxWidth = (180 * resources.displayMetrics.density).toInt()
-            chip.ellipsize = TextUtils.TruncateAt.END
-            chip.contentDescription = context.getString(R.string.clipboard_chip_description)
-            chipContainer.addView(chip)
+            val chip = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_chip_clipboard)
+                contentDescription = context.getString(R.string.clipboard_chip_description)
+            }
+            val paste = buildChip(label, onClick = { onClipboardAction?.invoke() },
+                onLongClick = { onClipboardAiAction?.invoke() })
+            paste.maxWidth = dp(180)
+            paste.ellipsize = TextUtils.TruncateAt.END
+            chip.addView(paste, LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT
+            ))
+            chip.addView(TextView(context).apply {
+                text = "×"
+                textSize = 20f
+                gravity = Gravity.CENTER
+                minWidth = dp(48)
+                minHeight = dp(48)
+                setTextColor(context.getColor(R.color.chip_text))
+                contentDescription = context.getString(R.string.clipboard_hide_description)
+                applyPressFeedback(this)
+                setOnClickListener { onClipboardDismiss?.invoke() }
+            }, LayoutParams(dp(48), LayoutParams.MATCH_PARENT))
+            chipContainer.addView(chip, LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT
+            ).apply { marginEnd = dp(8) })
         }
-        val suggestionLimit = if (clipboardChipVisible) MAX_SUGGESTIONS - 1 else MAX_SUGGESTIONS
-        for (s in lastSuggestions.take(suggestionLimit)) {
-            val suggestion = buildChip(
-                s,
-                R.drawable.bg_chip,
-                onClick = { onSuggestionSelected?.invoke(s) }
-            )
+
+        // Clipboard visibility never reduces the number of available suggestions.
+        for (s in lastSuggestions) {
+            val suggestion = buildChip(s, onClick = { onSuggestionSelected?.invoke(s) })
             suggestion.textSize = 18f
-            chipContainer.addView(suggestion, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            suggestion.minWidth = dp(48)
+            suggestion.contentDescription = s
+            chipContainer.addView(suggestion, LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT
+            ).apply { marginEnd = dp(4) })
         }
     }
 
     private fun buildChip(
         text: String,
-        bgRes: Int,
         onClick: () -> Unit,
         onLongClick: (() -> Unit)? = null
     ): TextView {
@@ -121,12 +129,11 @@ class SuggestionToolbar @JvmOverloads constructor(
             setTextColor(context.getColor(R.color.chip_text))
             textSize = 15f
             gravity = Gravity.CENTER
-            setBackgroundResource(bgRes)
-            val padH = (14 * resources.displayMetrics.density).toInt()
-            val padV = (7 * resources.displayMetrics.density).toInt()
-            setPadding(padH, padV, padH, padV)
+            val padH = dp(12)
+            setPadding(padH, 0, padH, 0)
             isSingleLine = true
             maxLines = 1
+            applyPressFeedback(this)
             setOnClickListener { onClick() }
             if (onLongClick != null) {
                 setOnLongClickListener {
@@ -135,15 +142,30 @@ class SuggestionToolbar @JvmOverloads constructor(
                 }
             }
         }
-        val lp = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-        lp.marginEnd = (6 * resources.displayMetrics.density).toInt()
-        tv.layoutParams = lp
+        tv.layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT)
         return tv
     }
 
-    // ————— الرسائل والتقدم —————
+    /** Borderless ripple supplies press feedback without a resting chip background/border. */
+    private fun applyPressFeedback(view: View) {
+        val value = TypedValue()
+        if (context.theme.resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, value, true
+            )
+        ) {
+            view.setBackgroundResource(value.resourceId)
+        }
+    }
 
-    /** رسالة مؤقتة داخل الارتفاع الثابت (مثل «جارٍ التوليد…») */
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    /** Non-destructive copy feedback: the suggestion and quick-paste strips stay untouched. */
+    fun showCopyConfirmation() {
+        android.widget.Toast.makeText(
+            context, R.string.text_copied, android.widget.Toast.LENGTH_SHORT
+        ).show()
+    }
+
     fun showMessage(text: String, isError: Boolean = false, autoHideMs: Long = 2500) {
         removeCallbacks(hideMessageRunnable)
         messageActive = true
@@ -165,7 +187,6 @@ class SuggestionToolbar @JvmOverloads constructor(
         }
     }
 
-    /** إخفاء رسالة/تقدم واستعادة صف الاقتراحات فوراً */
     fun clearMessage() {
         removeCallbacks(hideMessageRunnable)
         messageActive = false
@@ -175,10 +196,8 @@ class SuggestionToolbar @JvmOverloads constructor(
         renderChips()
     }
 
-    // ————— قائمة أدوات الذكاء (§3.1–3.4) —————
-
     companion object {
-        const val MAX_SUGGESTIONS = 3
+        const val MAX_SUGGESTIONS = SuggestionPolicy.MAX_SUGGESTIONS
     }
 }
 
@@ -215,6 +234,11 @@ class AiPreviewCard @JvmOverloads constructor(
         undoBtn = findViewById(R.id.preview_undo)
         closeBtn = findViewById(R.id.preview_close)
         regenBtn = findViewById(R.id.preview_regen)
+        PanelNavigation.bind(
+            this,
+            context.getString(R.string.ai_preview_panel_title),
+            onBack = { onCancel?.invoke() }
+        )
 
         beforeText.paintFlags = beforeText.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
 

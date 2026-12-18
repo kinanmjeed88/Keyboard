@@ -12,10 +12,19 @@
     <string name="clipboard_paste_preview">لصق: %1$s</string>
     <string name="clipboard_chip_description">لصق النص المنسوخ. اضغط مطولاً للرد عليه بالذكاء الاصطناعي.</string>
     <string name="generating">جارٍ التوليد…</string>
+    <string name="text_copied">تم النسخ</string>
+    <string name="tool_enabled">مفعّل</string>
+    <string name="tool_disabled">متوقف</string>
     <string name="error_no_clipboard">لا يوجد نص صالح في الحافظة.</string>
     <string name="error_sensitive_field">لا يمكن تنفيذ الذكاء الاصطناعي في حقل حساس.</string>
     <string name="error_no_network_key">يرجى إدخال مفتاح API من إعدادات الكيبورد.</string>
     <string name="error_no_recognition">خدمة التعرف على الصوت غير متاحة على هذا الجهاز.</string>
     <string name="error_mic_denied">تم رفض إذن الميكروفون.</string>
     <string name="mic_listening">جارٍ الاستماع…</string>
+    <string name="panel_back_description">العودة إلى لوحة المفاتيح</string>
+    <string name="clipboard_hide_description">إخفاء اقتراح اللصق</string>
+    <string name="emoji_panel_title">الرموز التعبيرية</string>
+    <string name="clipboard_panel_title">الحافظة</string>
+    <string name="voice_panel_title">الإملاء الصوتي</string>
+    <string name="ai_preview_panel_title">معاينة نتيجة الكتابة</string>
 </resources>

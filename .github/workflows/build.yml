@@ -37,17 +37,33 @@ jobs:
       - name: Set up Gradle (with cache)
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Build debug APK and run unit tests
+      - name: Build debug/release APKs and run unit tests
         run: |
           set -o pipefail
-          ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace 2>&1 | tee build-output.log
+          ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest --stacktrace 2>&1 | tee build-output.log
 
       # قناة رؤية الأخطاء: سطور الخطأ تُنشر كتعليقات (Annotations) تُقرأ عبر واجهة Checks API
       - name: Publish failure details
         if: failure()
         run: |
           set +e
-          EXCERPT=$(grep -E "(FAILURE:|What went wrong|^[[:space:]]*> |e: file|error: |Caused by:|Could not|A problem|Unsupported|not supported|already applied|requires)" build-output.log 2>/dev/null | head -20 | cut -c1-400)
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          for path in Path("app/build/test-results").rglob("*.xml"):
+              try:
+                  root = ET.parse(path).getroot()
+              except ET.ParseError:
+                  continue
+              for case in root.iter("testcase"):
+                  for failure in list(case.findall("failure")) + list(case.findall("error")):
+                      name = f"{case.get('classname')}.{case.get('name')}"
+                      print(f"::error::TEST FAILURE {name}: {failure.get('message')}")
+                      detail = (failure.text or "").strip().splitlines()
+                      if detail:
+                          print(f"::error::{detail[0][:1500]}")
+          PY
+          EXCERPT=$(grep -E "(^e: |FAILURE:|What went wrong|error: |Caused by:|Could not|A problem|Unsupported|not supported|already applied|requires|Exception)" build-output.log 2>/dev/null | head -60 | cut -c1-500)
           if [ -z "$EXCERPT" ]; then
             EXCERPT=$(tail -40 build-output.log 2>/dev/null | cut -c1-400)
           fi
@@ -113,15 +129,36 @@ jobs:
           disable-animations: true
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            ./gradlew :app:connectedDebugAndroidTest --stacktrace || (adb logcat -d -b crash > crash-log.txt; adb logcat -d > full-log.txt; exit 1)
+            ./gradlew :app:connectedDebugAndroidTest --stacktrace > emulator-output.log 2>&1 || (cat emulator-output.log; adb logcat -d -b crash > crash-log.txt; adb logcat -d > full-log.txt; exit 1)
+            cat emulator-output.log
 
       # قناة رؤية الأخطاء: نصوص التعطل تُنشر كتعليقات (Annotations)
       - name: Publish failure details
         if: failure()
         run: |
           set +e
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          for path in Path("app/build/outputs/androidTest-results").rglob("*.xml"):
+              try:
+                  root = ET.parse(path).getroot()
+              except ET.ParseError:
+                  continue
+              for case in root.iter("testcase"):
+                  for failure in list(case.findall("failure")) + list(case.findall("error")):
+                      name = f"{case.get('classname')}.{case.get('name')}"
+                      print(f"::error::TEST FAILURE {name}: {failure.get('message')}")
+                      detail = (failure.text or "").strip().splitlines()
+                      if detail:
+                          print(f"::error::{detail[0][:1500]}")
+          PY
           EXCERPT=""
-          if [ -s crash-log.txt ]; then
+          if [ -s emulator-output.log ]; then
+            EXCERPT=$(grep -E "(^e: |FAILED|Failure|failed|Exception|AssertionError|error:|What went wrong|Caused by:|TEST FAILURE)" emulator-output.log 2>/dev/null | tail -60 | cut -c1-500)
+            if [ -z "$EXCERPT" ]; then EXCERPT=$(tail -60 emulator-output.log | cut -c1-500); fi
+          fi
+          if [ -z "$EXCERPT" ] && [ -s crash-log.txt ]; then
             EXCERPT=$(grep -A 60 "com.example.smartkeyboard" crash-log.txt 2>/dev/null | head -60 | cut -c1-400)
           fi
           if [ -z "$EXCERPT" ] && [ -s full-log.txt ]; then
@@ -144,4 +181,5 @@ jobs:
             app/build/outputs/androidTest-results/connected/
             crash-log.txt
             full-log.txt
+            emulator-output.log
           if-no-files-found: ignore

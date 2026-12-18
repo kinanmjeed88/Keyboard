@@ -10,6 +10,8 @@
         android:orientation="vertical"
         android:padding="10dp">
 
+        <include layout="@layout/view_panel_header" />
+
         <ScrollView
             android:id="@+id/preview_scroll"
             android:layout_width="match_parent"

@@ -33,6 +33,9 @@ class SettingsActivityLaunchTest {
         composeRule.onNodeWithText("اختيار كلوحة افتراضية").assertIsDisplayed()
         // صف ثيم segmented — موجود في شجرة الدلالات حتى لو أسفل الشاشة
         composeRule.onNodeWithText("تلقائي").assertExists()
+        composeRule.onNodeWithText("النسخ الاحتياطي إلى ملف").assertExists()
+        composeRule.onNodeWithText("تصدير إلى ملف تختاره…").assertExists()
+        composeRule.onNodeWithText("استيراد من ملف تختاره…").assertExists()
     }
 
     @Test

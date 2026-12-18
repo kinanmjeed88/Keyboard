@@ -5,12 +5,25 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * تخزين آمن لمفاتيح API وإعدادات الكيبورد الحساسة.
  * — الوثيقة §5: تشفير المفاتيح محلياً باستخدام Android Keystore.
  * — الكود التأسيسي §8.1 مع تطبيق ملاحظة §9 (التحقق من HTTPS عند الاستخدام).
  */
+internal data class SecurePrefsState(
+    val historyEnabled: Boolean,
+    val clipData: String,
+    val apiKey: String,
+    val baseUrl: String,
+    val modelName: String,
+    val heightPortraitDp: Int,
+    val heightLandscapeDp: Int
+)
+
 class SecurePrefs(context: Context) {
 
     private val masterKey = MasterKey.Builder(context)
@@ -29,9 +42,19 @@ class SecurePrefs(context: Context) {
         get() = prefs.getBoolean("history_enabled", false)
         set(value) = prefs.edit().putBoolean("history_enabled", value).apply()
 
-    var clipData: String
+    val clipData: String
         get() = prefs.getString("clip_data", "[]") ?: "[]"
-        set(value) = prefs.edit().putString("clip_data", value).apply()
+
+    suspend fun readClipData(): String = withContext(Dispatchers.IO) {
+        ClipboardStorage.mutex.withLock { clipData }
+    }
+
+    /** Returns false without publishing a successful write when Android rejects the commit. */
+    suspend fun writeClipData(value: String): Boolean = withContext(Dispatchers.IO) {
+        ClipboardStorage.mutex.withLock {
+            prefs.edit().putString("clip_data", value).commit()
+        }
+    }
 
     fun saveConnection(key: String, url: String, model: String) {
         prefs.edit().putString("api_key", key).putString("base_url", url)
@@ -71,7 +94,46 @@ class SecurePrefs(context: Context) {
     fun removeKey() {
         prefs.edit().remove("api_key").apply()
     }
+
+    /** Internal synchronous snapshot used only by verified export/restore, never serialized whole. */
+    internal fun captureState() = SecurePrefsState(
+        historyEnabled = historyEnabled,
+        clipData = clipData,
+        apiKey = apiKey,
+        baseUrl = baseUrl,
+        modelName = modelName,
+        heightPortraitDp = getKeyboardHeightDp(Configuration.ORIENTATION_PORTRAIT),
+        heightLandscapeDp = getKeyboardHeightDp(Configuration.ORIENTATION_LANDSCAPE)
+    )
+
+    /** Commit both stores on the IO dispatcher; the backup repository verifies and rolls back on failure. */
+    internal fun restoreState(state: SecurePrefsState): Boolean {
+        val secureWritten = prefs.edit()
+            .putBoolean("history_enabled", state.historyEnabled)
+            .putString("clip_data", state.clipData)
+            .putString("api_key", state.apiKey)
+            .putString("base_url", state.baseUrl)
+            .putString("model_name", state.modelName)
+            .commit()
+        val heightsWritten = heights.edit()
+            .putInt("h_port", state.heightPortraitDp.coerceIn(180, 420))
+            .putInt("h_land", state.heightLandscapeDp.coerceIn(180, 420))
+            .commit()
+        return secureWritten && heightsWritten
+    }
 }
+
+data class AppSettingsSnapshot(
+    val themeMode: String,
+    val haptics: Boolean,
+    val showNumberRow: Boolean,
+    val arabicNumerals: Boolean,
+    val learningEnabled: Boolean,
+    val suggestionsEnabled: Boolean,
+    val aiToolsEnabled: Boolean,
+    val clipboardQuickActionEnabled: Boolean,
+    val autoProofreadEnabled: Boolean
+)
 
 /**
  * إعدادات عادية غير حساسة (الثيم، صف الأرقام، نسق الأرقام…).
@@ -127,4 +189,29 @@ class AppSettings(context: Context) {
     var autoProofreadEnabled: Boolean
         get() = prefs.getBoolean("auto_proofread", false)
         set(value) = prefs.edit().putBoolean("auto_proofread", value).apply()
+
+    fun snapshot() = AppSettingsSnapshot(
+        themeMode = themeMode,
+        haptics = haptics,
+        showNumberRow = showNumberRow,
+        arabicNumerals = arabicNumerals,
+        learningEnabled = learningEnabled,
+        suggestionsEnabled = suggestionsEnabled,
+        aiToolsEnabled = aiToolsEnabled,
+        clipboardQuickActionEnabled = clipboardQuickActionEnabled,
+        autoProofreadEnabled = autoProofreadEnabled
+    )
+
+    /** A single synchronous commit gives restore one verifiable settings generation. */
+    fun restore(snapshot: AppSettingsSnapshot): Boolean = prefs.edit()
+        .putString("theme_mode", snapshot.themeMode)
+        .putBoolean("haptics", snapshot.haptics)
+        .putBoolean("show_number_row", snapshot.showNumberRow)
+        .putBoolean("arabic_numerals", snapshot.arabicNumerals)
+        .putBoolean("learning_enabled", snapshot.learningEnabled)
+        .putBoolean("suggestions_enabled", snapshot.suggestionsEnabled)
+        .putBoolean("ai_tools_enabled", snapshot.aiToolsEnabled)
+        .putBoolean("clipboard_quick_action_enabled", snapshot.clipboardQuickActionEnabled)
+        .putBoolean("auto_proofread", snapshot.autoProofreadEnabled)
+        .commit()
 }

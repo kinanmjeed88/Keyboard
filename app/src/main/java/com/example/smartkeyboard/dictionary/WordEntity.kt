@@ -61,11 +61,21 @@ interface WordDao {
     @Query("SELECT COUNT(*) FROM words")
     suspend fun count(): Int
 
+    @Query("SELECT * FROM words ORDER BY word LIMIT :limit")
+    suspend fun snapshot(limit: Int): List<WordEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAll(words: List<WordEntity>)
+
     @Query("DELETE FROM words")
     suspend fun clear()
 
     @Query("UPDATE words SET count = count + 1, lastUsed = :now, displayWord = :displayWord WHERE word = :word")
     suspend fun increment(word: String, displayWord: String, now: Long)
+
+    /** Import changes spelling/recency but never inflates a word's learned frequency. */
+    @Query("UPDATE words SET lastUsed = :now, displayWord = :displayWord WHERE word = :word")
+    suspend fun updateImportedDisplay(word: String, displayWord: String, now: Long)
 }
 
 @Dao
@@ -78,6 +88,12 @@ interface BigramDao {
 
     @Query("SELECT * FROM bigrams WHERE prev = :prev ORDER BY count DESC LIMIT :limit")
     suspend fun topNext(prev: String, limit: Int): List<BigramEntity>
+
+    @Query("SELECT * FROM bigrams ORDER BY id LIMIT :limit")
+    suspend fun snapshot(limit: Int): List<BigramEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAll(bigrams: List<BigramEntity>)
 
     @Query("DELETE FROM bigrams")
     suspend fun clear()
