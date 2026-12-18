@@ -21,7 +21,7 @@ object Layouts {
         val isAccent: Boolean = kind == Kind.ENTER
     )
 
-    // Arabic rows are listed in reading order (right to left on screen).
+    // Arabic 101 physical key order, left to right: Q=ض, W=ص, E=ث, …
     private val AR_ROW1 = listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح", "ج")
     private val AR_ROW2 = listOf("ش", "س", "ي", "ب", "ل", "ا", "ت", "ن", "م", "ك", "ط")
     private val AR_ROW3 = listOf("ذ", "ء", "ؤ", "ر", "ى", "ة", "و", "ز", "ظ", "د")

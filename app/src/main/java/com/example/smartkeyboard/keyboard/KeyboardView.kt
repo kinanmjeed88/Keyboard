@@ -248,25 +248,15 @@ class KeyboardView @JvmOverloads constructor(
         val rowsTop = handleHeight + padV
         val rowsBottom = h - padV
         val rowHeight = (rowsBottom - rowsTop) / rows.size
-        // Logical rows are mirrored for RTL; cells remain adjacent for stable hit regions.
-
+        // Logical arrays use physical left-to-right key positions for both languages.
+        // In particular, Arabic 101 starts with ض on the left; RTL must not mirror it again.
         val result = ArrayList<PlacedKey>(rows.sumOf { it.size })
         for ((rowIndex, row) in rows.withIndex()) {
             val rowTop = rowsTop + rowIndex * rowHeight
-            val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat()
-            val usable = w - 2f * padH
-            var cumulative = 0f
-            for (key in row) {
-                val cellW = usable * key.weight / totalWeight
-                val cell = if (layoutDirection == LAYOUT_DIRECTION_RTL) {
-                    val cellRight = w - padH - cumulative
-                    cumulative += cellW
-                    RectF(cellRight - cellW, rowTop, cellRight, rowTop + rowHeight)
-                } else {
-                    val cellLeft = padH + cumulative
-                    cumulative += cellW
-                    RectF(cellLeft, rowTop, cellLeft + cellW, rowTop + rowHeight)
-                }
+            val cells = KeyboardPlacementPolicy.placeRow(w, padH, row.map { it.weight })
+            for ((keyIndex, key) in row.withIndex()) {
+                val bounds = cells[keyIndex]
+                val cell = RectF(bounds.left, rowTop, bounds.right, rowTop + rowHeight)
                 val visual = RectF(
                     cell.left + halfGap,
                     cell.top + halfGap * 2,
@@ -514,7 +504,8 @@ class KeyboardView @JvmOverloads constructor(
         val pad = (8 * density).toInt()
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutDirection = this@KeyboardView.layoutDirection
+            // Secondary-option lists use the same physical order as their source list.
+            layoutDirection = LAYOUT_DIRECTION_LTR
             setBackgroundResource(R.drawable.bg_preview_card)
             setPadding(pad, pad / 2, pad, pad / 2)
             gravity = Gravity.CENTER_VERTICAL

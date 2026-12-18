@@ -155,7 +155,8 @@ class SettingsActivity : ComponentActivity() {
                     },
                     imeState = imeState.value,
                     micGranted = micGranted.value,
-                    onRequestMic = { micPermission.launch(Manifest.permission.RECORD_AUDIO) }
+                    onRequestMic = { micPermission.launch(Manifest.permission.RECORD_AUDIO) },
+                    onBackupRestored = { recreate() }
                 )
             }
         }
@@ -252,7 +253,8 @@ private fun SettingsScreen(
     onThemeModeChange: (String) -> Unit,
     imeState: ImeSetupState,
     micGranted: Boolean,
-    onRequestMic: () -> Unit
+    onRequestMic: () -> Unit,
+    onBackupRestored: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -577,6 +579,9 @@ private fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            // ————————————— النسخ الاحتياطي الصريح إلى ملف —————————————
+            BackupSection(onRestored = onBackupRestored)
 
             // ————————————— 5) الصلاحيات (§3.11) —————————————
             SectionCard(title = "الصلاحيات") {

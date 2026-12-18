@@ -5,6 +5,7 @@ plugins {
     id("com.android.application")
     // مُحوِّل Compose الخاص بـ Kotlin 2.x (بديل kotlinCompilerExtensionVersion المتقادم)
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
     // لا يُطبَّق org.jetbrains.kotlin.android هنا: AGP 9 يوفر Kotlin مدمجاً
 }
@@ -60,6 +61,7 @@ configure<KotlinAndroidProjectExtension> {
 dependencies {
     // ——— الاعتماديات الأساسية كما وردت في الوثيقة §7.1 (محدَّثة لأحدث إصدارات ثابتة متوافقة) ———
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("androidx.emoji2:emoji2-emojipicker:1.5.0")

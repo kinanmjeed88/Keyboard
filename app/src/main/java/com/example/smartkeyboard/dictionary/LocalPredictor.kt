@@ -116,14 +116,26 @@ class LocalPredictor(context: Context) {
     @Volatile private var loaded = false
 
     suspend fun ensureLoaded() {
+        loadMutex.withLock { ensureLoadedLocked() }
+    }
+
+    private suspend fun ensureLoadedLocked() {
+        if (loaded) return
+        val top = withContext(Dispatchers.IO) { db.wordDao().top(MAX_WORDS) }
+        for (word in top) {
+            displayForms[word.word] = word.displayWord.ifBlank { word.word }
+            trie.insert(word.word, word.count)
+        }
+        loaded = true
+    }
+
+    /** Reload Room into the Trie after a verified restore; stale suggestions must not survive. */
+    suspend fun reload() {
         loadMutex.withLock {
-            if (loaded) return@withLock
-            val top = withContext(Dispatchers.IO) { db.wordDao().top(MAX_WORDS) }
-            for (word in top) {
-                displayForms[word.word] = word.displayWord.ifBlank { word.word }
-                trie.insert(word.word, word.count)
-            }
-            loaded = true
+            trie.clear()
+            displayForms.clear()
+            loaded = false
+            ensureLoadedLocked()
         }
     }
 

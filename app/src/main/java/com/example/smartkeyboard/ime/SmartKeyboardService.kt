@@ -16,6 +16,7 @@ import com.example.smartkeyboard.ai.AiTask
 import com.example.smartkeyboard.ai.AiTool
 import com.example.smartkeyboard.ai.TRANSLATE_LANGUAGES
 import com.example.smartkeyboard.ai.TONE_PRESETS
+import com.example.smartkeyboard.backup.BackupRestoreEvents
 import com.example.smartkeyboard.toolbar.ToolPanel
 import com.example.smartkeyboard.toolbar.ToolPanel.Action
 import com.example.smartkeyboard.data.AppSettings
@@ -36,6 +37,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
@@ -174,6 +176,32 @@ class SmartKeyboardService : InputMethodService() {
         predictor = LocalPredictor(this)
         history = ClipHistory(serviceScope, prefs)
         history.onChange = { clipPanel?.render() }
+        serviceScope.launch {
+            BackupRestoreEvents.dataChanged.collect {
+                try {
+                    predictor.reload()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // Suggestions fail closed; ordinary typing and deletion remain available.
+                }
+                updateEditorPolicy(currentEditorInfo)
+                refreshSuggestions()
+                updateAiState()
+                updateClipboardChip()
+            }
+        }
+        serviceScope.launch {
+            BackupRestoreEvents.dataChanged.collect {
+                try {
+                    history.reload()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // Keep the last consistent in-memory snapshot if a reload fails.
+                }
+            }
+        }
         appSettings.observe(settingsListener)
         prefs.observeHeight(settingsListener)
         clipboard.addPrimaryClipChangedListener(clipListener)
