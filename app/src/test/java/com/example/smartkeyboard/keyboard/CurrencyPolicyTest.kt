@@ -22,6 +22,7 @@ class CurrencyPolicyTest {
         assertEquals("₹", CurrencyPolicy.forLocale(Locale("hi", "IN")).primary)
         assertEquals("௹", CurrencyPolicy.forLocale(Locale("ta")).primary)
         assertEquals("₪", CurrencyPolicy.forLocale(Locale("iw", "IL")).primary)
+        assertEquals("₪", CurrencyPolicy.forLocale(Locale("he", "IL")).primary)
         assertEquals("৳", CurrencyPolicy.forLocale(Locale("bn", "BD")).primary)
 
         // This APK revision has four ruble/lira alternatives, unlike newer upstream source.

@@ -15,8 +15,8 @@ class KeyboardRecentEmojiProvider(context: Context) : RecentEmojiProvider {
 
     @Synchronized
     override fun recordSelection(emoji: String) {
-        // Keep the initial grid useful while real choices are inserted at the front.
-        val updated = RecentEmojiPolicy.record(RecentEmojiPolicy.visible(recent), emoji)
+        // Starter suggestions are only a display fallback, never fabricated recents.
+        val updated = RecentEmojiPolicy.record(recent, emoji)
         recent = updated
         preferences.edit().putString(KEY_RECENT, updated.joinToString("\n")).apply()
     }

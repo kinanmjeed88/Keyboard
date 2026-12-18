@@ -10,7 +10,7 @@ import com.example.smartkeyboard.ime.KeyboardRecentEmojiProvider
 import com.example.smartkeyboard.ime.RecentEmojiPolicy
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -37,8 +37,8 @@ class EmojiPanelInstrumentedTest {
                 provider.recordSelection("🚀")
                 val reloaded = KeyboardRecentEmojiProvider(context)
                 val visible = runBlocking { reloaded.getRecentEmojiList() }
-                assertEquals("🚀", visible.first())
-                assertTrue(visible.contains("😀"))
+                assertEquals(listOf("🚀"), visible)
+                assertFalse(visible.contains("😀"))
             } finally {
                 prefs.edit().clear().commit()
             }

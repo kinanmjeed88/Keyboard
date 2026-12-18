@@ -28,15 +28,11 @@ class RecentEmojiPolicyTest {
     }
 
     @Test
-    fun firstSelectionKeepsAFullUsefulGrid() {
-        val updated = RecentEmojiPolicy.record(
-            RecentEmojiPolicy.visible(emptyList()),
-            "🚀"
-        )
-        assertEquals(RecentEmojiPolicy.MAX_RECENT, updated.size)
-        assertEquals("🚀", updated.first())
-        assertTrue(updated.contains("😀"))
+    fun firstSelectionPersistsOnlyTheActualChoice() {
+        val updated = RecentEmojiPolicy.record(emptyList(), "🚀")
+        assertEquals(listOf("🚀"), updated)
         assertEquals(updated, RecentEmojiPolicy.visible(updated))
+        assertFalse(RecentEmojiPolicy.visible(emptyList()).contains("🚀"))
     }
 
     @Test

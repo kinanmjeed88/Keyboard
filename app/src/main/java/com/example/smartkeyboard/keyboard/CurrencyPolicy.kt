@@ -32,7 +32,7 @@ object CurrencyPolicy {
         "ro", "sk", "sl", "sq", "sr", "sv"
     )
     private val GENERIC_CURRENCY_LANGUAGES = setOf(
-        "fa", "iw", "ko", "lo", "mn", "ne", "si", "th", "uk", "vi", "km"
+        "fa", "iw", "he", "ko", "lo", "mn", "ne", "si", "th", "uk", "vi", "km"
     )
     private val RUPEE_LANGUAGES = setOf("hi", "kn", "ml", "mr", "ta", "te", "gu")
 
@@ -51,7 +51,7 @@ object CurrencyPolicy {
             "lo" -> "₭"
             "ko" -> "￦"
             "km" -> "៛"
-            "iw" -> "₪"
+            "iw", "he" -> "₪"
             "fa" -> "﷼"
             else -> "$"
         }

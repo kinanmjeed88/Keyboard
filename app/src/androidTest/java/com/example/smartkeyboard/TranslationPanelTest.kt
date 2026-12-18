@@ -19,7 +19,7 @@ class TranslationPanelTest {
             var selected = ""
             val panel = ToolPanel(instrumentation.targetContext, "ترجمة", 3,
                 TRANSLATE_LANGUAGES.map { (code, name) ->
-                    ToolPanel.Action(code, name) { selected = name }
+                    ToolPanel.Action(code, name, run = { selected = name })
                 }, {})
             val matches = ArrayList<View>()
             panel.findViewsWithText(matches, "العربية", View.FIND_VIEWS_WITH_TEXT)

@@ -4,11 +4,11 @@ package com.example.smartkeyboard.ime
 object RecentEmojiPolicy {
     const val MAX_RECENT = 24
 
-    /** A full first-use grid instead of Emoji2's empty-recent placeholder and blank space. */
+    /** Display-only first-use suggestions; these are not persisted as user selections. */
     val STARTER_EMOJIS = listOf(
         "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🙂", "🙃",
         "😉", "😊", "😇", "🥰", "😍", "🤩", "😘", "😗", "😚",
-        "😙", "😋", "😛", "😜", "🤪", "🤗", "🤔"
+        "😙", "😋", "😛", "😜", "🤪", "🤗"
     )
 
     fun decode(stored: String?): List<String> = stored.orEmpty()
