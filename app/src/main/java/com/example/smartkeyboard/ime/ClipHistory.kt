@@ -30,7 +30,7 @@ internal class ClipHistory(scope: CoroutineScope, private val prefs: SecurePrefs
     private suspend fun reloadFromDisk() {
         val restored = withContext(Dispatchers.IO) {
             try {
-                val data = JSONArray(prefs.clipData)
+                val data = JSONArray(prefs.readClipData())
                 List(data.length()) { index ->
                     val item = data.getJSONObject(index)
                     Entry(item.getString("text"), item.getBoolean("pinned"))
@@ -49,7 +49,7 @@ internal class ClipHistory(scope: CoroutineScope, private val prefs: SecurePrefs
         if (entries == next) return
         val data = JSONArray()
         next.forEach { data.put(JSONObject().put("text", it.text).put("pinned", it.pinned)) }
-        withContext(Dispatchers.IO) { prefs.clipData = data.toString() }
+        if (!prefs.writeClipData(data.toString())) return
         entries = next
         onChange()
     }

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.room.withTransaction
 import com.example.smartkeyboard.data.AppSettings
 import com.example.smartkeyboard.data.AppSettingsSnapshot
+import com.example.smartkeyboard.data.ClipboardStorage
 import com.example.smartkeyboard.data.SecurePrefs
 import com.example.smartkeyboard.data.SecurePrefsState
 import com.example.smartkeyboard.dictionary.BigramEntity
@@ -19,6 +20,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** SAF-based portable backup with authenticated input, bounded reads and verified writes. */
@@ -95,66 +97,68 @@ class BackupRepository(context: Context) {
      */
     suspend fun restore(payload: BackupPayload) = withContext(Dispatchers.IO) {
         BackupValidator.validate(payload)
-        val previousDictionary = readDictionary()
-        val previousSettings = settings.snapshot()
-        val previousSecure = secure.captureState()
-        val desiredSettings = payload.settings.toAppSettings()
-        val desiredSecure = previousSecure.copy(
-            historyEnabled = payload.settings.clipboardHistoryEnabled,
-            clipData = BackupCodec.encodeClipboard(payload.clipboard.entries),
-            baseUrl = payload.settings.baseUrl,
-            modelName = payload.settings.modelName,
-            heightPortraitDp = payload.settings.heightPortraitDp,
-            heightLandscapeDp = payload.settings.heightLandscapeDp,
-            // Never redirect an existing credential to an imported server.
-            apiKey = if (payload.settings.baseUrl == previousSecure.baseUrl) {
-                previousSecure.apiKey
-            } else {
-                ""
-            }
-        )
-        var writeStarted = false
-        try {
-            withContext(NonCancellable) {
-                writeStarted = true
-                restoreDictionaryVerified(payload.dictionary)
-                if (!settings.restore(desiredSettings) || !secure.restoreState(desiredSecure)) {
-                    verificationFailed()
+        ClipboardStorage.mutex.withLock {
+            val previousDictionary = readDictionary()
+            val previousSettings = settings.snapshot()
+            val previousSecure = secure.captureState()
+            val desiredSettings = payload.settings.toAppSettings()
+            val desiredSecure = previousSecure.copy(
+                historyEnabled = payload.settings.clipboardHistoryEnabled,
+                clipData = BackupCodec.encodeClipboard(payload.clipboard.entries),
+                baseUrl = payload.settings.baseUrl,
+                modelName = payload.settings.modelName,
+                heightPortraitDp = payload.settings.heightPortraitDp,
+                heightLandscapeDp = payload.settings.heightLandscapeDp,
+                // Never redirect an existing credential to an imported server.
+                apiKey = if (payload.settings.baseUrl == previousSecure.baseUrl) {
+                    previousSecure.apiKey
+                } else {
+                    ""
                 }
-                if (settings.snapshot() != desiredSettings || secure.captureState() != desiredSecure) {
-                    verificationFailed()
-                }
-            }
-        } catch (error: Throwable) {
-            if (writeStarted) {
-                try {
-                    withContext(NonCancellable) {
-                        rollback(previousDictionary, previousSettings, previousSecure)
+            )
+            var writeStarted = false
+            try {
+                withContext(NonCancellable) {
+                    writeStarted = true
+                    restoreDictionaryVerified(payload.dictionary)
+                    if (!settings.restore(desiredSettings) || !secure.restoreState(desiredSecure)) {
+                        verificationFailed()
                     }
-                } catch (rollbackError: Throwable) {
-                    error.addSuppressed(rollbackError)
-                    BackupRestoreEvents.notifyDataChanged()
-                    throw BackupException(
-                        BackupException.Reason.RESTORE_ROLLBACK_FAILED,
-                        rollbackError
-                    )
+                    if (settings.snapshot() != desiredSettings || secure.captureState() != desiredSecure) {
+                        verificationFailed()
+                    }
                 }
-                BackupRestoreEvents.notifyDataChanged()
+            } catch (error: Throwable) {
+                if (writeStarted) {
+                    try {
+                        withContext(NonCancellable) {
+                            rollback(previousDictionary, previousSettings, previousSecure)
+                        }
+                    } catch (rollbackError: Throwable) {
+                        error.addSuppressed(rollbackError)
+                        BackupRestoreEvents.notifyDataChanged()
+                        throw BackupException(
+                            BackupException.Reason.RESTORE_ROLLBACK_FAILED,
+                            rollbackError
+                        )
+                    }
+                    BackupRestoreEvents.notifyDataChanged()
+                }
+                if (error is CancellationException) throw error
+                if (error is BackupException &&
+                    error.reason == BackupException.Reason.RESTORE_VERIFICATION_FAILED
+                ) {
+                    throw error
+                }
+                throw BackupException(BackupException.Reason.RESTORE_VERIFICATION_FAILED, error)
             }
-            if (error is CancellationException) throw error
-            if (error is BackupException &&
-                error.reason == BackupException.Reason.RESTORE_VERIFICATION_FAILED
-            ) {
-                throw error
-            }
-            throw BackupException(BackupException.Reason.RESTORE_VERIFICATION_FAILED, error)
+            BackupRestoreEvents.notifyDataChanged()
         }
-        BackupRestoreEvents.notifyDataChanged()
     }
 
-    private suspend fun createSnapshot(): BackupPayload {
+    private suspend fun createSnapshot(): BackupPayload = ClipboardStorage.mutex.withLock {
         val secureState = secure.captureState()
-        return BackupPayload(
+        BackupPayload(
             formatVersion = BackupPolicy.FORMAT_VERSION,
             appVersion = readAppVersion(),
             createdAtEpochMillis = System.currentTimeMillis(),

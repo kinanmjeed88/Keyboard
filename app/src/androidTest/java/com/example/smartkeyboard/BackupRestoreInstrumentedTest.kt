@@ -27,6 +27,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -73,10 +74,10 @@ class BackupRestoreInstrumentedTest {
                 if (previousWords.isNotEmpty()) database.wordDao().insertAll(previousWords)
                 if (previousBigrams.isNotEmpty()) database.bigramDao().insertAll(previousBigrams)
             }
+            assertTrue(secure.writeClipData(previousSecure.clipData))
         }
         settings.restore(previousSettings)
         secure.historyEnabled = previousSecure.historyEnabled
-        secure.clipData = previousSecure.clipData
         secure.saveConnection(previousSecure.apiKey, previousSecure.baseUrl, previousSecure.modelName)
         secure.setKeyboardHeightDp(Configuration.ORIENTATION_PORTRAIT, previousSecure.portraitHeight)
         secure.setKeyboardHeightDp(Configuration.ORIENTATION_LANDSCAPE, previousSecure.landscapeHeight)
@@ -85,7 +86,7 @@ class BackupRestoreInstrumentedTest {
     @Test
     fun verifiedRestorePreservesAllFieldsAndRefreshesPersistentState() = runBlocking {
         secure.saveConnection("device-secret", "https://old.example.com/v1", "old-model")
-        secure.clipData = "[]"
+        assertTrue(secure.writeClipData("[]"))
         val payload = samplePayload()
 
         repository.restore(payload)
@@ -123,7 +124,7 @@ class BackupRestoreInstrumentedTest {
     fun invalidPayloadIsRejectedBeforeAnyWrite() = runBlocking {
         database.wordDao().insert(WordEntity("existing", 2, 10L, "Existing"))
         settings.themeMode = "light"
-        secure.clipData = clipJson("keep")
+        assertTrue(secure.writeClipData(clipJson("keep")))
         val beforeClips = secure.clipData
         val invalid = samplePayload().copy(
             settings = samplePayload().settings.copy(heightPortraitDp = 999)
@@ -141,7 +142,7 @@ class BackupRestoreInstrumentedTest {
         database.wordDao().insert(WordEntity("existing", 2, 10L, "Existing"))
         settings.themeMode = "light"
         secure.saveConnection("keep-secret", "https://keep.example.com/v1", "keep-model")
-        secure.clipData = clipJson("keep")
+        assertTrue(secure.writeClipData(clipJson("keep")))
         val beforeClips = secure.clipData
         database.openHelper.writableDatabase.execSQL(
             "CREATE TRIGGER fail_word_restore BEFORE INSERT ON words " +

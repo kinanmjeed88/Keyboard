@@ -149,7 +149,7 @@ object BackupCrypto {
             return SecretKeySpec(encoded, "AES").also { encoded.fill(0) }
         } finally {
             specification.clearPassword()
-            characters.fill(0)
+            characters.fill('\u0000')
         }
     }
 

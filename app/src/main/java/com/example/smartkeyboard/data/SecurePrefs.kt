@@ -5,6 +5,9 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * تخزين آمن لمفاتيح API وإعدادات الكيبورد الحساسة.
@@ -39,9 +42,19 @@ class SecurePrefs(context: Context) {
         get() = prefs.getBoolean("history_enabled", false)
         set(value) = prefs.edit().putBoolean("history_enabled", value).apply()
 
-    var clipData: String
+    val clipData: String
         get() = prefs.getString("clip_data", "[]") ?: "[]"
-        set(value) = prefs.edit().putString("clip_data", value).apply()
+
+    suspend fun readClipData(): String = withContext(Dispatchers.IO) {
+        ClipboardStorage.mutex.withLock { clipData }
+    }
+
+    /** Returns false without publishing a successful write when Android rejects the commit. */
+    suspend fun writeClipData(value: String): Boolean = withContext(Dispatchers.IO) {
+        ClipboardStorage.mutex.withLock {
+            prefs.edit().putString("clip_data", value).commit()
+        }
+    }
 
     fun saveConnection(key: String, url: String, model: String) {
         prefs.edit().putString("api_key", key).putString("base_url", url)
