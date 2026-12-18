@@ -11,7 +11,7 @@
     <com.example.smartkeyboard.toolbar.SuggestionToolbar
         android:id="@+id/suggestion_toolbar"
         android:layout_width="match_parent"
-        android:layout_height="88dp" />
+        android:layout_height="wrap_content" />
 
     <FrameLayout
         android:id="@+id/keyboard_container"

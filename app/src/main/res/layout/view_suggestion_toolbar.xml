@@ -64,7 +64,7 @@
     <LinearLayout
         android:id="@+id/suggestions_row"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
+        android:layout_height="32dp"
         android:background="@color/toolbar_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"

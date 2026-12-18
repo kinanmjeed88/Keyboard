@@ -24,6 +24,7 @@ import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,8 +44,10 @@ class UxViewsInstrumentedTest {
             val suggestionsRow = toolbar.findViewById<View>(R.id.suggestions_row)
             toolbar.setSuggestionStripVisible(false)
             assertEquals(View.GONE, suggestionsRow.visibility)
+            assertEquals(View.GONE, toolbar.visibility)
             toolbar.setSuggestionStripVisible(true)
             assertEquals(View.VISIBLE, suggestionsRow.visibility)
+            assertEquals(View.VISIBLE, toolbar.visibility)
 
             toolbar.setClipboardActionVisible(true, "new clip")
             assertEquals(9, container.childCount) // one clipboard action + all eight suggestions
@@ -63,6 +66,27 @@ class UxViewsInstrumentedTest {
             assertNotNull(hide)
             hide!!.performClick()
             assertTrue(dismissed)
+        }
+    }
+
+    @Test
+    fun collapsedSuggestionStripDoesNotReserveEmptyToolbarHeight() {
+        instrumentation.runOnMainSync {
+            val toolbar = SuggestionToolbar(context)
+            val width = (360 * context.resources.displayMetrics.density).toInt()
+            val height = (160 * context.resources.displayMetrics.density).toInt()
+            fun measureHeight(): Int {
+                toolbar.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST)
+                )
+                return toolbar.measuredHeight
+            }
+            val fullHeight = measureHeight()
+            toolbar.setSuggestionStripVisible(false)
+            val compactHeight = measureHeight()
+            val collapsedDp = (fullHeight - compactHeight) / context.resources.displayMetrics.density
+            assertTrue("Hiding suggestions should remove the row, not leave a blank gap", collapsedDp in 28f..36f)
         }
     }
 
@@ -123,7 +147,7 @@ class UxViewsInstrumentedTest {
     }
 
     @Test
-    fun mainToolPanelShowsGroupedAccessibleRowsWithDetailsAndState() {
+    fun toolPanelShowsCompactGroupedTilesWithAccessibleDetailsAndState() {
         instrumentation.runOnMainSync {
             var clicked = false
             val action = ToolPanel.Action(
@@ -137,7 +161,8 @@ class UxViewsInstrumentedTest {
             )
             val panel = ToolPanel(context, "الأدوات", 4, listOf(action)) {}
             assertNotNull(panel.findText("عام"))
-            assertNotNull(panel.findText("وصف الإجراء • مفعّل"))
+            assertNull("Descriptions stay available to accessibility, not visible in compact tiles",
+                panel.findText("وصف الإجراء • مفعّل"))
             val row = panel.findContentDescription("ذكاء، وصف الإجراء، مفعّل")
             assertNotNull(row)
             row!!.performClick()
