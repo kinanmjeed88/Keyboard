@@ -65,6 +65,11 @@ class PermissionProxyActivity : AppCompatActivity() {
         // callback: doing so could deliver one field's result to another field.
         private var pendingCallback: ((Boolean) -> Unit)? = null
 
+        /** Release a service-owned callback when the IME itself is destroyed. */
+        fun cancelPending() {
+            pendingCallback = null
+        }
+
         fun request(context: Context, onResult: (Boolean) -> Unit) {
             if (pendingCallback != null) {
                 onResult(false)

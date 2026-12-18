@@ -111,7 +111,8 @@ class SmartKeyboardService : InputMethodService() {
         val start: Int,
         val end: Int,
         val hadSelection: Boolean,
-        val session: Long
+        val session: Long,
+        val cursor: Int? = null
     )
 
     private data class PendingUndo(
@@ -179,7 +180,9 @@ class SmartKeyboardService : InputMethodService() {
         voiceHelper = VoiceHelper(this, object : VoiceHelper.Listener {
             override fun onVoiceResult(text: String) {
                 closeVoice()
-                if (inputViewActive && !isSensitiveField) commitKeyText(text)
+                if (inputViewActive && !isSensitiveField) {
+                    commitKeyText(text, triggerAutoProof = false)
+                }
             }
 
             override fun onVoiceError(messageKey: String) {
@@ -243,7 +246,9 @@ class SmartKeyboardService : InputMethodService() {
         card.onCopy = { lastAiResult?.let { copyText(it) } }
         card.onRegenerate = { currentTask?.let { startAiTask(it, currentTarget) } }
 
-        emoji.setOnEmojiPickedListener { item -> commitKeyText(item.emoji) }
+        emoji.setOnEmojiPickedListener { item ->
+            commitKeyText(item.emoji, triggerAutoProof = false)
+        }
 
         applyKeyboardHeight(
             prefs.getKeyboardHeightDp(resources.configuration.orientation),
@@ -334,6 +339,8 @@ class SmartKeyboardService : InputMethodService() {
                 bar.showMessage(getString(R.string.error_sensitive_field), isError = true)
                 return
             }
+            autoProofSuppressed = true
+            autoProofJob?.cancel()
             if (currentInputConnection?.performContextMenuAction(action) != true) {
                 bar.showMessage("المحرّر لا يدعم هذا الإجراء", isError = true)
             }
@@ -530,7 +537,9 @@ class SmartKeyboardService : InputMethodService() {
             ?.getTextBeforeCursor(InputHelper.CONTEXT_MAX, 0)?.toString() ?: return
         // Learn only a word completed by a separator, never a password or an
         // editor that declined personalized learning.
-        if (newEnd > oldEnd && !editorPolicy.learningBlocked && appSettings.learningEnabled) {
+        if (newEnd > oldEnd && !autoProofSuppressed &&
+            !editorPolicy.learningBlocked && appSettings.learningEnabled
+        ) {
             val lastChar = textBefore.lastOrNull()
             if (lastChar != null && (lastChar.isWhitespace() || lastChar in ".,!?،؛؟…\n")) {
                 val words = ArabicNormalizer.surfaceWords(textBefore)
@@ -573,6 +582,7 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        inputViewActive = false
         inputGeneration++
         currentEditorInfo = null
         editorPolicy = InputHelper.Policy()
@@ -602,6 +612,7 @@ class SmartKeyboardService : InputMethodService() {
         appSettings.stopObserving(settingsListener)
         prefs.stopObservingHeight(settingsListener)
         clipboard.removePrimaryClipChangedListener(clipListener)
+        PermissionProxyActivity.cancelPending()
         serviceScope.cancel()
         closeVoice()
         super.onDestroy()
@@ -621,6 +632,21 @@ class SmartKeyboardService : InputMethodService() {
         if (policy.clipboardBlocked) {
             toolbar?.setClipboardActionVisible(false)
             if (clipPanel != null) closeClips()
+        }
+        if (policy.automaticAiBlocked) {
+            autoProofJob?.cancel()
+            autoProofJob = null
+            pendingAutoProof = null
+        }
+        if (policy.manualAiBlocked) {
+            aiRequestId++
+            aiJob?.cancel()
+            aiJob = null
+            currentTarget = null
+            currentTask = null
+            currentAiAutomatic = false
+            lastAiResult = null
+            previewCard?.hideCard()
         }
         updateAiState()
     }
@@ -756,6 +782,8 @@ class SmartKeyboardService : InputMethodService() {
         }
         val previous = before.substring(0, start).trim()
             .split(Regex("\\s+")).lastOrNull { it.isNotBlank() }
+        autoProofSuppressed = true
+        autoProofJob?.cancel()
         ic.beginBatchEdit()
         try {
             if (prefix.isNotEmpty()) ic.deleteSurroundingText(prefix.length, 0)
@@ -763,7 +791,6 @@ class SmartKeyboardService : InputMethodService() {
         } finally {
             ic.endBatchEdit()
         }
-        autoProofSuppressed = false
         keyboard?.onCharacterCommitted()
         lastSuggestions = emptyList()
         currentPrefix = null
@@ -777,9 +804,9 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     /** Ordinary typing remains available in sensitive editors; analysis does not. */
-    private fun commitKeyText(text: String) {
+    private fun commitKeyText(text: String, triggerAutoProof: Boolean = true) {
         if (!inputViewActive || text.isEmpty()) return
-        autoProofSuppressed = false
+        autoProofSuppressed = !triggerAutoProof
         val ic = currentInputConnection ?: return
         ic.commitText(text, 1)
         keyboard?.onCharacterCommitted()
@@ -790,7 +817,7 @@ class SmartKeyboardService : InputMethodService() {
         if (!inputViewActive || editorPolicy.clipboardBlocked) return
         val text = getClipboardText()
         if (text.isBlank()) return
-        commitKeyText(text)
+        commitKeyText(text, triggerAutoProof = false)
         updateClipboardChip()
     }
 
@@ -805,7 +832,10 @@ class SmartKeyboardService : InputMethodService() {
     private fun scheduleAutoProof(textBefore: String) {
         if (!canUseAi(automatic = true) || autoProofSuppressed ||
             !AutoProofPolicy.shouldSchedule(textBefore)
-        ) return
+        ) {
+            autoProofJob?.cancel()
+            return
+        }
         val sentence = AutoProofPolicy.currentSentence(textBefore) ?: return
         val cursor = selEnd
         val start = cursor - textBefore.length + sentence.start
@@ -819,7 +849,9 @@ class SmartKeyboardService : InputMethodService() {
         autoProofJob?.cancel()
         autoProofJob = serviceScope.launch {
             delay(AUTO_PROOF_DELAY_MS)
-            if (!isCurrentGeneration(request.session) || !canUseAi(automatic = true)) return@launch
+            if (pendingAutoProof != request ||
+                !isCurrentGeneration(request.session) || !canUseAi(automatic = true)
+            ) return@launch
             val ic = currentInputConnection ?: return@launch
             val latest = ic.getTextBeforeCursor(InputHelper.CONTEXT_MAX, 0)?.toString() ?: return@launch
             val current = AutoProofPolicy.currentSentence(latest) ?: return@launch
@@ -834,7 +866,8 @@ class SmartKeyboardService : InputMethodService() {
                 start = request.start,
                 end = request.end,
                 hadSelection = false,
-                session = request.session
+                session = request.session,
+                cursor = request.end
             )
             startAiTask(AiTask.Proofread, target, automatic = true)
         }
@@ -893,8 +926,9 @@ class SmartKeyboardService : InputMethodService() {
         val resolution = EditorActionPolicy.resolve(currentEditorInfo)
         val action = resolution.editorAction
         if (action == null) {
-            commitKeyText("\n")
+            commitKeyText("\n", triggerAutoProof = false)
         } else {
+            autoProofSuppressed = true
             autoProofJob?.cancel()
             ic.performEditorAction(action)
             refreshSuggestions()
@@ -943,20 +977,6 @@ class SmartKeyboardService : InputMethodService() {
             return
         }
         closeClips()
-        // Use the native Google voice IME when installed and enabled by the user.
-        val manager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-        val google = manager.enabledInputMethodList.firstOrNull { ime ->
-            ime.packageName in setOf("com.google.android.googlequicksearchbox", "com.google.android.tts") &&
-                (0 until ime.subtypeCount).any { ime.getSubtypeAt(it).mode == "voice" }
-        }
-        if (google != null && android.os.Build.VERSION.SDK_INT >= 28) {
-            try {
-                switchInputMethod(google.id)
-                return
-            } catch (_: SecurityException) {
-                // The system may have disabled the IME since enumeration.
-            }
-        }
         val granted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         if (!granted) {
@@ -1018,7 +1038,9 @@ class SmartKeyboardService : InputMethodService() {
         setEmojiVisible(false)
         captureClip()
         val panel = ClipPanel(container.context, history, prefs, ::captureClip, { text ->
-            if (inputViewActive && !editorPolicy.clipboardBlocked) commitKeyText(text)
+            if (inputViewActive && !editorPolicy.clipboardBlocked) {
+                commitKeyText(text, triggerAutoProof = false)
+            }
             closeClips()
         }, ::closeClips)
         panel.query = search
@@ -1150,7 +1172,10 @@ class SmartKeyboardService : InputMethodService() {
         // If selection tracking or editor offsets are stale, fail closed rather
         // than sending or replacing a different range.
         if (readFieldRange(start, end) != fieldText) return null
-        return AiTarget(fieldText, fieldText, start, end, hadSelection = false, session = session)
+        return AiTarget(
+            fieldText, fieldText, start, end, hadSelection = false,
+            session = session, cursor = cursor
+        )
     }
 
     /** Read an absolute range through the selection-relative InputConnection API. */
@@ -1177,6 +1202,8 @@ class SmartKeyboardService : InputMethodService() {
         ) return
         val ic = currentInputConnection ?: return
         val previousUndo = pendingUndo
+        autoProofSuppressed = true
+        autoProofJob?.cancel()
 
         ic.beginBatchEdit()
         try {
@@ -1186,7 +1213,9 @@ class SmartKeyboardService : InputMethodService() {
                     min(selStart, selEnd) == target.start && max(selStart, selEnd) == target.end
                 val selectionChanged = !target.hadSelection &&
                     (selStart != selEnd || !selected.isNullOrEmpty())
-                if (target.hadSelection && !liveSelection || selectionChanged ||
+                val cursorChanged = !target.hadSelection && target.cursor != null &&
+                    (selStart != target.cursor || selEnd != target.cursor)
+                if (target.hadSelection && !liveSelection || selectionChanged || cursorChanged ||
                     !target.hadSelection && readFieldRange(target.start, target.end) != target.fieldText
                 ) {
                     toolbar?.showMessage(
@@ -1233,11 +1262,10 @@ class SmartKeyboardService : InputMethodService() {
                 fieldText = newText,
                 start = undo.start,
                 end = undo.start + newText.length,
-                hadSelection = false
+                hadSelection = false,
+                cursor = undo.start + newText.length
             )
         }
-        autoProofSuppressed = true
-        autoProofJob?.cancel()
         previewCard?.showApplied(target.fieldText, newText)
         toolbar?.clearMessage()
         refreshSuggestions()
@@ -1252,6 +1280,8 @@ class SmartKeyboardService : InputMethodService() {
         if (!isCurrentGeneration(undo.session)) return
         val ic = currentInputConnection ?: return
         val insertedLength = undo.inserted.length
+        autoProofSuppressed = true
+        autoProofJob?.cancel()
         ic.beginBatchEdit()
         try {
             val current = if (insertedLength > 0) {
@@ -1278,7 +1308,6 @@ class SmartKeyboardService : InputMethodService() {
         currentTarget = null
         currentTask = null
         lastAiResult = null
-        autoProofSuppressed = true
         previewCard?.hideCard()
         toolbar?.clearMessage()
         refreshSuggestions()

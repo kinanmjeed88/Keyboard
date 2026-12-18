@@ -8,6 +8,8 @@
         <exclude domain="sharedpref" path="keyboard_heights.xml" />
         <exclude domain="database" path="smart_keyboard_dictionary.db" />
         <exclude domain="database" path="smart_keyboard_dictionary.db-journal" />
+        <exclude domain="database" path="smart_keyboard_dictionary.db-wal" />
+        <exclude domain="database" path="smart_keyboard_dictionary.db-shm" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="smart_kb_secure_prefs.xml" />
@@ -16,5 +18,7 @@
         <exclude domain="sharedpref" path="keyboard_heights.xml" />
         <exclude domain="database" path="smart_keyboard_dictionary.db" />
         <exclude domain="database" path="smart_keyboard_dictionary.db-journal" />
+        <exclude domain="database" path="smart_keyboard_dictionary.db-wal" />
+        <exclude domain="database" path="smart_keyboard_dictionary.db-shm" />
     </device-transfer>
 </data-extraction-rules>

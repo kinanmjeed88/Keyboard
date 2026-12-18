@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 /**
  * مزوّد الذكاء الاصطناعي (Chat Completions) — الوثيقة §8.3
  * مع ضوابط §5 و§9:
- *  - مهلات 15s/75s وتنفيذ خارج Main Thread.
+ *  - مهلات الاتصال 15s والقراءة 25s والاستدعاء الكلي 90s وتنفيذ خارج Main Thread.
  *  - رفض Base URL غير HTTPS قبل أي إرسال.
  *  - سقف لحجم النص، وعدم إدراج المفتاح في رسائل الأخطاء أبداً.
  *  - لا يُستدعى إلا من إجراء يدوي صريح، أو من التدقيق التلقائي بعد تفعيل المستخدم صراحةً
@@ -26,7 +26,7 @@ class AiProvider(private val prefs: SecurePrefs) {
         .followRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS)
         .callTimeout(90, TimeUnit.SECONDS)
-        .readTimeout(75, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
     suspend fun run(task: AiTask, inputText: String): Result<String> =
@@ -88,10 +88,13 @@ class AiProvider(private val prefs: SecurePrefs) {
                 return@withContext Result.failure(IllegalArgumentException("تحقق من اسم النموذج."))
             }
 
-            // §9: سقف لحجم النص المُرسل
-            val source = if (inputText.length > MAX_INPUT_CHARS) {
-                inputText.take(MAX_INPUT_CHARS)
-            } else inputText
+            // §9: fail closed instead of silently truncating user text.
+            if (inputText.length > MAX_INPUT_CHARS) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("النص يتجاوز حد ٦٠٠٠ حرف. اختصر النص ثم أعد المحاولة.")
+                )
+            }
+            val source = inputText
 
             try {
                 val messages = JSONArray().apply {
