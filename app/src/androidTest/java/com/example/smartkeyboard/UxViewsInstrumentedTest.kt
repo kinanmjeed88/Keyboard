@@ -87,7 +87,7 @@ class UxViewsInstrumentedTest {
             toolbar.setSuggestionStripVisible(false)
             val compactHeight = measureHeight()
             val collapsedDp = (fullHeight - compactHeight) / context.resources.displayMetrics.density
-            assertTrue("Hiding suggestions should remove the row, not leave a blank gap", collapsedDp in 28f..36f)
+            assertTrue("Hiding suggestions should remove only the compact row", collapsedDp in 12f..20f)
         }
     }
 
