@@ -6,16 +6,9 @@ import android.util.AttributeSet
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
-import android.widget.ArrayAdapter
-import android.widget.AutoCompleteTextView
 import android.widget.LinearLayout
-import android.widget.ListView
-import android.widget.PopupMenu
-import android.widget.PopupWindow
 import android.widget.TextView
 import com.example.smartkeyboard.R
-import com.example.smartkeyboard.ai.AiTool
-import com.example.smartkeyboard.ai.TRANSLATE_LANGUAGES
 
 /**
  * الشريط العلوي الثابت الارتفاع (§3.10):
@@ -32,7 +25,7 @@ class SuggestionToolbar @JvmOverloads constructor(
 
     var onSuggestionSelected: ((String) -> Unit)? = null
     /** (الأداة، لغة الترجمة — تُملأ لاحقة فقط لـ TRANSLATE) */
-    var onAiToolSelected: ((AiTool, String) -> Unit)? = null
+    var onOpenAi: (() -> Unit)? = null
     var onClipboardAction: (() -> Unit)? = null
 
     private val chipContainer: LinearLayout
@@ -43,7 +36,6 @@ class SuggestionToolbar @JvmOverloads constructor(
     private var clipboardChipVisible = false
     private var lastSuggestions: List<String> = emptyList()
     private var messageActive = false
-    private var languagePopup: PopupWindow? = null
     private val hideMessageRunnable = Runnable { showMessageInternal(null) }
 
     init {
@@ -54,7 +46,7 @@ class SuggestionToolbar @JvmOverloads constructor(
         messageView = findViewById(R.id.toolbar_message)
         suggestionsScroll = findViewById(R.id.suggestions_scroll)
 
-        aiToolsButton.setOnClickListener { showAiMenu() }
+        aiToolsButton.setOnClickListener { onOpenAi?.invoke() }
     }
 
     // ————— الاقتراحات —————
@@ -73,7 +65,7 @@ class SuggestionToolbar @JvmOverloads constructor(
 
     private fun renderChips() {
         // لا نقتحم حالة رسالة/تقدم نشطة أو منتقي لغات مفتوح (§3.10 استقرار الشريط)
-        if (messageActive || languagePopup?.isShowing == true) return
+        if (messageActive) return
         removeCallbacks(hideMessageRunnable)
         messageView.visibility = GONE
         suggestionsScroll.visibility = VISIBLE
@@ -143,8 +135,6 @@ class SuggestionToolbar @JvmOverloads constructor(
     fun clearMessage() {
         removeCallbacks(hideMessageRunnable)
         messageActive = false
-        languagePopup?.dismiss()
-        languagePopup = null
         messageView.visibility = GONE
         suggestionsScroll.visibility = VISIBLE
         aiToolsButton.visibility = VISIBLE
@@ -152,88 +142,6 @@ class SuggestionToolbar @JvmOverloads constructor(
     }
 
     // ————— قائمة أدوات الذكاء (§3.1–3.4) —————
-
-    private fun showAiMenu() {
-        val popup = PopupMenu(context, aiToolsButton)
-        for (tool in AiTool.entries) {
-            popup.menu.add(0, tool.ordinal, tool.ordinal, tool.title)
-        }
-        popup.setOnMenuItemClickListener { item ->
-            val tool = AiTool.entries[item.itemId]
-            if (tool == AiTool.TRANSLATE) {
-                showLanguagePicker { lang -> onAiToolSelected?.invoke(AiTool.TRANSLATE, lang) }
-            } else {
-                onAiToolSelected?.invoke(tool, "")
-            }
-            true
-        }
-        popup.show()
-    }
-
-    /** قائمة لغات قابلة للبحث للترجمة (§3.4) عبر AutoComplete + قائمة */
-    private fun showLanguagePicker(onPick: (String) -> Unit) {
-        val ctx = context
-        val density = resources.displayMetrics.density
-
-        val column = LinearLayout(ctx).apply {
-            orientation = VERTICAL
-            setBackgroundResource(R.drawable.bg_preview_card)
-            val p = (10 * density).toInt()
-            setPadding(p, p, p, p)
-        }
-
-        val adapter = ArrayAdapter(ctx, android.R.layout.simple_list_item_1, TRANSLATE_LANGUAGES)
-        val search = AutoCompleteTextView(ctx).apply {
-            hint = "ابحث عن لغة…"
-            setAdapter(adapter)
-            threshold = 1
-            isSingleLine = true
-            setTextColor(ctx.getColor(R.color.chip_text))
-            setHintTextColor(ctx.getColor(R.color.preview_before))
-        }
-        val list = ListView(ctx).apply {
-            this.adapter = adapter
-            dividerHeight = (1 * density).toInt()
-            setOnItemClickListener { _, _, position, _ ->
-                val lang = adapter.getItem(position) ?: return@setOnItemClickListener
-                dismissLanguagePicker()
-                onPick(lang)
-            }
-        }
-
-        column.addView(
-            search,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-        column.addView(
-            list,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (230 * density).toInt()
-            )
-        )
-
-        val popup = PopupWindow(
-            column,
-            (280 * density).toInt(),
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            true
-        ).apply {
-            isOutsideTouchable = true
-            elevation = 10f * density
-        }
-        languagePopup = popup
-        popup.showAsDropDown(aiToolsButton)
-        search.requestFocus()
-    }
-
-    private fun dismissLanguagePicker() {
-        languagePopup?.dismiss()
-        languagePopup = null
-    }
 
     companion object {
         private const val MAX_SUGGESTIONS = 3

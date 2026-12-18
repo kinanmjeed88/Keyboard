@@ -13,6 +13,10 @@ import androidx.emoji2.emojipicker.EmojiPickerView
 import com.example.smartkeyboard.R
 import com.example.smartkeyboard.ai.AiProvider
 import com.example.smartkeyboard.ai.AiTask
+import com.example.smartkeyboard.ai.AiTool
+import com.example.smartkeyboard.ai.TRANSLATE_LANGUAGES
+import com.example.smartkeyboard.toolbar.ToolPanel
+import com.example.smartkeyboard.toolbar.ToolPanel.Action
 import com.example.smartkeyboard.data.AppSettings
 import com.example.smartkeyboard.data.SecurePrefs
 import com.example.smartkeyboard.dictionary.LocalPredictor
@@ -44,6 +48,7 @@ class SmartKeyboardService : InputMethodService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var history: ClipHistory
+    private var tools: ToolPanel? = null
     private var clipPanel: ClipPanel? = null
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java)!! }
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
@@ -101,6 +106,7 @@ class SmartKeyboardService : InputMethodService() {
     private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             "h_port", "h_land" -> applyKeyboardHeight(prefs.getKeyboardHeightDp(resources.configuration.orientation), false)
+            "haptics" -> keyboard?.isHapticFeedbackEnabled = appSettings.haptics
             "show_number_row" -> keyboard?.showNumberRow = appSettings.showNumberRow
             "arabic_numerals" -> keyboard?.arabicNumerals = appSettings.arabicNumerals
             "theme_mode" -> if (keyboard != null) setInputView(onCreateInputView())
@@ -149,6 +155,7 @@ class SmartKeyboardService : InputMethodService() {
         val emoji: EmojiPickerView = view.findViewById(R.id.emoji_picker)
         val card: AiPreviewCard = view.findViewById(R.id.preview_card)
 
+        closeTools()
         closeClips()
         closeVoice()
         toolbar = tb
@@ -157,6 +164,7 @@ class SmartKeyboardService : InputMethodService() {
         emojiPicker = emoji
         previewCard = card
 
+        kv.isHapticFeedbackEnabled = appSettings.haptics
         kv.language = currentLang
         kv.showNumberRow = appSettings.showNumberRow
         kv.arabicNumerals = appSettings.arabicNumerals
@@ -170,7 +178,11 @@ class SmartKeyboardService : InputMethodService() {
 
         bindTools(tb)
         tb.onSuggestionSelected = { s -> commitSuggestion(s) }
-        tb.onAiToolSelected = { tool, lang -> startAiTask(tool.toTask(lang)) }
+        tb.onOpenAi = { showAiTools() }
+        tb.findViewById<View>(R.id.tool_language).setOnLongClickListener {
+            showLanguages()
+            true
+        }
         tb.onClipboardAction = { startAiTask(AiTask.ReplyToClipboard) }
 
         card.onApply = { applyAiResult() }
@@ -204,6 +216,43 @@ class SmartKeyboardService : InputMethodService() {
         }
     }
 
+    private fun closeTools() {
+        tools?.let { keyboardContainer?.removeView(it) }
+        tools = null
+    }
+
+    private fun showPanel(title: String, columns: Int, actions: List<Action>) {
+        val container = keyboardContainer ?: return
+        setEmojiVisible(false)
+        val items = actions.map { action ->
+            Action(action.symbol, action.label) { closeTools(); action.run() }
+        }
+        val panel = ToolPanel(container.context, title, columns, items, ::closeTools)
+        tools = panel
+        container.addView(panel, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun showAiTools() {
+        showPanel("أدوات الذكاء الاصطناعي", 3, AiTool.entries.map { tool ->
+            val icon = when (tool) {
+                AiTool.TRANSLATE -> "文"
+                AiTool.REPLY -> "↩"
+                AiTool.PROOFREAD -> "✓"
+                AiTool.SHORTEN -> "≡"
+                AiTool.ENRICH -> "✦"
+            }
+            Action(icon, tool.title) {
+                if (tool == AiTool.TRANSLATE) showLanguages() else startAiTask(tool.toTask())
+            }
+        })
+    }
+
+    private fun showLanguages() {
+        showPanel("اختر لغة الترجمة", 3, TRANSLATE_LANGUAGES.map { (code, language) ->
+            Action(code, language) { startAiTask(AiTask.Translate(language)) }
+        })
+    }
+
     private fun bindTools(bar: SuggestionToolbar) {
         fun edit(action: Int) {
             if (isSensitiveField && action != android.R.id.paste) {
@@ -214,24 +263,39 @@ class SmartKeyboardService : InputMethodService() {
                 bar.showMessage("المحرّر لا يدعم هذا الإجراء", isError = true)
             }
         }
-        bar.findViewById<View>(R.id.tool_edit).setOnClickListener { anchor ->
-            android.widget.PopupMenu(anchor.context, anchor).apply {
-                menu.add("بحث في الحافظة بالنص المحدد").setOnMenuItemClickListener {
-                    if (!isSensitiveField) openClips(currentInputConnection?.getSelectedText(0)?.toString().orEmpty())
-                    true
-                }
-                menu.add("تحديد الكل").setOnMenuItemClickListener { edit(android.R.id.selectAll); true }
-                menu.add("قص").setOnMenuItemClickListener { edit(android.R.id.cut); true }
-                menu.add("تراجع").setOnMenuItemClickListener { edit(android.R.id.undo); true }
-                menu.add("إعادة").setOnMenuItemClickListener { edit(android.R.id.redo); true }
-                menu.add("الإعدادات").setOnMenuItemClickListener {
-                    startActivity(Intent(this@SmartKeyboardService,
-                        com.example.smartkeyboard.ui.SettingsActivity::class.java)
+        fun openTools() {
+            fun state(enabled: Boolean) = if (enabled) "✓" else "○"
+            showPanel("أدوات لوحة المفاتيح", 4, listOf(
+                Action("文", "ترجمة", ::showLanguages),
+                Action("AI", "ذكاء اصطناعي", ::showAiTools),
+                Action("✓", "تدقيق") { startAiTask(AiTask.Proofread) },
+                Action("⚙", "الإعدادات") {
+                    startActivity(Intent(this, com.example.smartkeyboard.ui.SettingsActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    true
-                }
-                show()
-            }
+                },
+                Action("▣", "تحديد الكل") { edit(android.R.id.selectAll) },
+                Action("✂", "قص") { edit(android.R.id.cut) },
+                Action("▤", "الحافظة") { openClips() },
+                Action("⌕", "بحث بالتحديد") {
+                    if (!isSensitiveField) openClips(currentInputConnection?.getSelectedText(0)?.toString().orEmpty())
+                    else bar.showMessage(getString(R.string.error_sensitive_field), true)
+                },
+                Action("↶", "تراجع") { edit(android.R.id.undo) },
+                Action("↷", "إعادة") { edit(android.R.id.redo) },
+                Action("☺", "رموز تعبيرية") { setEmojiVisible(true) },
+                Action("◉", "إملاء صوتي", ::startVoiceInput),
+                Action(state(appSettings.showNumberRow), "صف الأرقام") {
+                    appSettings.showNumberRow = !appSettings.showNumberRow
+                },
+                Action(if (appSettings.arabicNumerals) "١٢٣" else "123", "نسق الأرقام") {
+                    appSettings.arabicNumerals = !appSettings.arabicNumerals
+                },
+                Action(state(appSettings.haptics), "اهتزاز") { appSettings.haptics = !appSettings.haptics },
+                Action("ع", "تبديل اللغة") { handleKeyboardAction(KeyboardAction.SWITCH_LANGUAGE) }
+            ))
+        }
+        bar.findViewById<View>(R.id.tool_edit).setOnClickListener {
+            if (tools == null) openTools() else closeTools()
         }
         bar.findViewById<View>(R.id.tool_copy).setOnClickListener {
             if (isSensitiveField) return@setOnClickListener copyText(null)
@@ -326,6 +390,7 @@ class SmartKeyboardService : InputMethodService() {
         super.onStartInput(info, restarting)
         aiJob?.cancel()
         dismissPreview()
+        closeTools()
         closeClips()
         closeVoice()
         isSensitiveField = InputHelper.isSensitiveField(info)
@@ -382,7 +447,17 @@ class SmartKeyboardService : InputMethodService() {
         keyboard?.refreshTheme(themedContext())
     }
 
+    override fun onFinishInputView(finishingInput: Boolean) {
+        aiJob?.cancel()
+        dismissPreview()
+        closeTools()
+        closeClips()
+        closeVoice()
+        super.onFinishInputView(finishingInput)
+    }
+
     override fun onWindowHidden() {
+        closeTools()
         closeClips()
         super.onWindowHidden()
         closeVoice()
@@ -478,6 +553,7 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     private fun setEmojiVisible(visible: Boolean) {
+        closeTools()
         closeClips()
         closeVoice()
         emojiVisible = visible
@@ -510,6 +586,7 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     private fun startVoiceInput() {
+        closeTools()
         if (voicePanel != null) { closeVoice(); return }
         if (isSensitiveField) {
             toolbar?.showMessage(getString(R.string.error_sensitive_field), isError = true)
@@ -595,6 +672,7 @@ class SmartKeyboardService : InputMethodService() {
     // ————————————————— مهام الذكاء الاصطناعي (§3.1–3.4) —————————————————
 
     private fun startAiTask(task: AiTask, previous: AiTarget? = null) {
+        setEmojiVisible(false)
         if (isSensitiveField) {
             toolbar?.showMessage(getString(R.string.error_sensitive_field), isError = true)
             return
