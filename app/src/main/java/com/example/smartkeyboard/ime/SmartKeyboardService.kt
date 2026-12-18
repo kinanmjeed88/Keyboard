@@ -76,7 +76,7 @@ class SmartKeyboardService : InputMethodService() {
 
     /**
      * النص الأصلي ونطاقه قبل الاستبدال — أساس Undo الموثوق (§9).
-     * @param aiInput النص المُرسل للنموذج (مع فاصل بين السياقين)
+     * @param aiInput النص المُرسل للنموذج دون تغيير موضع المؤشر
      * @param fieldText النص الأصلي الموجود فعلياً في النطاق (للتطبيق والتراجع)
      */
     private data class AiTarget(
@@ -98,6 +98,15 @@ class SmartKeyboardService : InputMethodService() {
     private var pendingUndo: PendingUndo? = null
     private var lastAiResult: String? = null
 
+    private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        when (key) {
+            "h_port", "h_land" -> applyKeyboardHeight(prefs.getKeyboardHeightDp(resources.configuration.orientation), false)
+            "show_number_row" -> keyboard?.showNumberRow = appSettings.showNumberRow
+            "arabic_numerals" -> keyboard?.arabicNumerals = appSettings.arabicNumerals
+            "theme_mode" -> if (keyboard != null) setInputView(onCreateInputView())
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         prefs = SecurePrefs(this)
@@ -105,6 +114,8 @@ class SmartKeyboardService : InputMethodService() {
         history.onChange = { clipPanel?.render() }
         clipboard.addPrimaryClipChangedListener(clipListener)
         appSettings = AppSettings(this)
+        appSettings.observe(settingsListener)
+        prefs.observeHeight(settingsListener)
         aiProvider = AiProvider(prefs)
         predictor = LocalPredictor(this)
         voiceHelper = VoiceHelper(this, object : VoiceHelper.Listener {
@@ -165,7 +176,8 @@ class SmartKeyboardService : InputMethodService() {
         card.onApply = { applyAiResult() }
         card.onUndo = { undoAiReplacement() }
         card.onCancel = { dismissPreview() }
-        card.onRegenerate = { currentTask?.let { startAiTask(it) } }
+        card.onCopy = { lastAiResult?.let { copyText(it) } }
+        card.onRegenerate = { currentTask?.let { startAiTask(it, currentTarget) } }
 
         emoji.setOnEmojiPickedListener { item ->
             currentInputConnection?.commitText(item.emoji, 1)
@@ -177,6 +189,19 @@ class SmartKeyboardService : InputMethodService() {
         )
         setEmojiVisible(false)
         return view
+    }
+
+    private fun copyText(text: String?) {
+        if (isSensitiveField || text.isNullOrEmpty()) {
+            toolbar?.showMessage(if (isSensitiveField) getString(R.string.error_sensitive_field) else "حدّد نصاً لنسخه.", true)
+            return
+        }
+        try {
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("text", text))
+            toolbar?.showMessage("تم النسخ")
+        } catch (_: RuntimeException) {
+            toolbar?.showMessage("تعذر النسخ إلى حافظة النظام.", true)
+        }
     }
 
     private fun bindTools(bar: SuggestionToolbar) {
@@ -208,7 +233,14 @@ class SmartKeyboardService : InputMethodService() {
                 show()
             }
         }
-        bar.findViewById<View>(R.id.tool_copy).setOnClickListener { edit(android.R.id.copy) }
+        bar.findViewById<View>(R.id.tool_copy).setOnClickListener {
+            if (isSensitiveField) return@setOnClickListener copyText(null)
+            val ic = currentInputConnection ?: return@setOnClickListener
+            val text = ic.getSelectedText(0)?.toString()
+            if (!text.isNullOrEmpty()) copyText(text)
+            else if (selStart != selEnd) edit(android.R.id.copy)
+            else copyText(ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)?.text?.toString())
+        }
         bar.findViewById<View>(R.id.tool_paste).apply {
             setOnClickListener { if (clipPanel == null) openClips() else closeClips() }
             setOnLongClickListener { edit(android.R.id.paste); true }
@@ -225,9 +257,9 @@ class SmartKeyboardService : InputMethodService() {
         val cfg = Configuration(resources.configuration)
         when (appSettings.themeMode) {
             "dark" -> cfg.uiMode =
-                (cfg.uiMode and Configuration.UI_MODE_NIGHT_MASK) or Configuration.UI_MODE_NIGHT_YES
+                (cfg.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
             "light" -> cfg.uiMode =
-                (cfg.uiMode and Configuration.UI_MODE_NIGHT_MASK) or Configuration.UI_MODE_NIGHT_NO
+                (cfg.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_NO
         }
         return createConfigurationContext(cfg)
     }
@@ -248,6 +280,7 @@ class SmartKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        applyKeyboardHeight(prefs.getKeyboardHeightDp(resources.configuration.orientation), false)
         aiJob?.cancel()
 
         isSensitiveField = InputHelper.isSensitiveField(info)
@@ -291,6 +324,8 @@ class SmartKeyboardService : InputMethodService() {
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
+        aiJob?.cancel()
+        dismissPreview()
         closeClips()
         closeVoice()
         isSensitiveField = InputHelper.isSensitiveField(info)
@@ -354,6 +389,8 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        appSettings.stopObserving(settingsListener)
+        prefs.stopObservingHeight(settingsListener)
         clipboard.removePrimaryClipChangedListener(clipListener)
         serviceScope.cancel()
         closeVoice()
@@ -557,13 +594,14 @@ class SmartKeyboardService : InputMethodService() {
 
     // ————————————————— مهام الذكاء الاصطناعي (§3.1–3.4) —————————————————
 
-    private fun startAiTask(task: AiTask) {
+    private fun startAiTask(task: AiTask, previous: AiTarget? = null) {
         if (isSensitiveField) {
             toolbar?.showMessage(getString(R.string.error_sensitive_field), isError = true)
             return
         }
 
-        val target: AiTarget = if (task is AiTask.ReplyToClipboard) {
+        val target: AiTarget = previous ?: if (task is AiTask.ReplyToClipboard &&
+            selStart == selEnd && currentInputConnection?.getSelectedText(0).isNullOrEmpty()) {
             val clip = getClipboardText()
             if (clip.isBlank()) {
                 toolbar?.showMessage(getString(R.string.error_no_clipboard), isError = true)
@@ -577,6 +615,10 @@ class SmartKeyboardService : InputMethodService() {
             }
         }
 
+        if (target.aiInput.length > AiProvider.MAX_INPUT_CHARS) {
+            toolbar?.showMessage("حدّد نصاً أقصر من ٦٠٠٠ حرف لتجنب اقتطاعه.", true)
+            return
+        }
         currentTarget = target
         currentTask = task
         pendingUndo = null
@@ -605,9 +647,16 @@ class SmartKeyboardService : InputMethodService() {
     /** جمع النص المستهدف مع حفظ حدود النطاق (§3.1 + §9) */
     private fun captureTarget(): AiTarget? {
         val ic = currentInputConnection ?: return null
-        if (selStart != selEnd) {
-            val selected = ic.getSelectedText(0)?.toString()
+        val selected = ic.getSelectedText(0)?.toString()
+        if (!selected.isNullOrEmpty() || selStart != selEnd) {
             if (selected.isNullOrBlank()) return null
+            if (min(selStart, selEnd) < 0 || max(selStart, selEnd) - min(selStart, selEnd) != selected.length) {
+                val snapshot = ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0) ?: return null
+                if (snapshot.startOffset < 0 || min(snapshot.selectionStart, snapshot.selectionEnd) < 0 ||
+                    kotlin.math.abs(snapshot.selectionEnd - snapshot.selectionStart) != selected.length) return null
+                selStart = snapshot.startOffset + snapshot.selectionStart
+                selEnd = snapshot.startOffset + snapshot.selectionEnd
+            }
             return AiTarget(
                 aiInput = selected,
                 fieldText = selected,
@@ -625,10 +674,7 @@ class SmartKeyboardService : InputMethodService() {
         val start = (cursor - before.length).coerceAtLeast(0)
         val end = cursor + after.length
 
-        // §9: فاصل بين السياق قبل المؤشر وبعده حتى لا تندمج كلمتان في طلب النموذج
-        val aiInput = if (before.isNotEmpty() && after.isNotEmpty()) {
-            before + "\n" + after
-        } else before + after
+        val aiInput = before + after
 
         return AiTarget(
             aiInput = aiInput,
@@ -645,32 +691,9 @@ class SmartKeyboardService : InputMethodService() {
      */
     private fun readFieldRange(start: Int, end: Int): String? {
         val ic = currentInputConnection ?: return null
-        if (start < 0 || end < start) return null
-        val len = end - start
-
-        val before = if (selStart >= start) {
-            val n = selStart - start
-            if (n == 0) "" else ic.getTextBeforeCursor(n, 0)?.toString() ?: return null
-        } else ""
-
-        val after = if (end >= selEnd) {
-            val n = end - selEnd
-            if (n == 0) "" else ic.getTextAfterCursor(n, 0)?.toString() ?: return null
-        } else ""
-
-        if (selStart == selEnd) {
-            // مؤشر واحد: المجموع يغطي النطاق (داخله أو قبله أو بعده)
-            val combined = before + after
-            return when {
-                combined.length == len -> combined
-                combined.length < len -> null
-                before.isNotEmpty() -> combined.take(len)
-                else -> combined.takeLast(len)
-            }
-        }
-        // يوجد تحديد قد يفصل جزءاً من النطاق — نعيد ما نقرأه ليفشل التطابق لاحقاً بأمان
-        val combined = before + after
-        return combined.ifEmpty { null }
+        return EditorRange.read(start, end, selStart, selEnd, ic.getSelectedText(0)?.toString(),
+            { ic.getTextBeforeCursor(it, 0)?.toString() },
+            { ic.getTextAfterCursor(it, 0)?.toString() })
     }
 
     /** تطبيق النتيجة مع حفظ نطاق التراجع (§3.1 / §9) */
@@ -682,14 +705,18 @@ class SmartKeyboardService : InputMethodService() {
         ic.beginBatchEdit()
         try {
             if (target.start >= 0 && target.end > target.start) {
-                // §9: التحقق من بقاء النطاق الأصلي كما هو قبل الاستبدال
-                val currentRange = readFieldRange(target.start, target.end)
-                if (currentRange == null || currentRange != target.fieldText) {
-                    toolbar?.showMessage("تعذر التطبيق: تغيّر النص.", isError = true)
+                val selected = ic.getSelectedText(0)?.toString()
+                val liveSelection = target.hadSelection && selected == target.fieldText &&
+                    min(selStart, selEnd) == target.start && max(selStart, selEnd) == target.end
+                if (target.hadSelection && !liveSelection ||
+                    !target.hadSelection && readFieldRange(target.start, target.end) != target.fieldText) {
+                    toolbar?.showMessage("تغيّر النص أو التحديد. أعد تحديد النص الأصلي أو انسخ النتيجة.", true)
                     return
                 }
-                ic.setSelection(target.start, target.end)
-                ic.commitText(newText, 1)
+                if ((!liveSelection && !ic.setSelection(target.start, target.end)) || !ic.commitText(newText, 1)) {
+                    toolbar?.showMessage("رفض المحرّر الاستبدال. يمكنك نسخ النتيجة.", true)
+                    return
+                }
                 val newCursor = target.start + newText.length
                 ic.setSelection(newCursor, newCursor)
                 selStart = newCursor
@@ -702,7 +729,10 @@ class SmartKeyboardService : InputMethodService() {
             } else {
                 // رد الحافظة: إدراج عند المؤشر دون استبدال
                 val cursor = selEnd.coerceAtLeast(0)
-                ic.commitText(newText, 1)
+                if (selStart != selEnd || !ic.getSelectedText(0).isNullOrEmpty() || !ic.commitText(newText, 1)) {
+                    toolbar?.showMessage("ضع المؤشر في موضع الإدراج ثم أعد المحاولة.", true)
+                    return
+                }
                 selStart = cursor + newText.length
                 selEnd = selStart
                 pendingUndo = PendingUndo(original = "", start = cursor, inserted = newText)
@@ -711,6 +741,11 @@ class SmartKeyboardService : InputMethodService() {
             ic.endBatchEdit()
         }
 
+        // Regenerate from the same original input, but replace the last inserted result.
+        pendingUndo?.let { undo ->
+            currentTarget = target.copy(fieldText = newText, start = undo.start,
+                end = undo.start + newText.length, hadSelection = false)
+        }
         previewCard?.showApplied(target.fieldText, newText)
         toolbar?.clearMessage()
     }
@@ -733,8 +768,10 @@ class SmartKeyboardService : InputMethodService() {
                 toolbar?.showMessage("تعذر التراجع: تغيّر النص بعد التطبيق.", isError = true)
                 return
             }
-            ic.setSelection(undo.start, undo.start + insertedLen)
-            ic.commitText(undo.original, 1)
+            if (!ic.setSelection(undo.start, undo.start + insertedLen) || !ic.commitText(undo.original, 1)) {
+                toolbar?.showMessage("رفض المحرّر التراجع.", true)
+                return
+            }
             val newCursor = undo.start + undo.original.length
             ic.setSelection(newCursor, newCursor)
             selStart = newCursor

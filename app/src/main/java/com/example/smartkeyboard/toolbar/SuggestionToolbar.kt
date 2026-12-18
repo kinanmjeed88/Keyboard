@@ -254,6 +254,7 @@ class AiPreviewCard @JvmOverloads constructor(
     var onApply: (() -> Unit)? = null
     var onUndo: (() -> Unit)? = null
     var onCancel: (() -> Unit)? = null
+    var onCopy: (() -> Unit)? = null
     var onRegenerate: (() -> Unit)? = null
 
     private val beforeText: TextView
@@ -275,6 +276,7 @@ class AiPreviewCard @JvmOverloads constructor(
 
         beforeText.paintFlags = beforeText.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
 
+        findViewById<View>(R.id.preview_copy).setOnClickListener { onCopy?.invoke() }
         applyBtn.setOnClickListener { onApply?.invoke() }
         undoBtn.setOnClickListener { onUndo?.invoke() }
         closeBtn.setOnClickListener { onCancel?.invoke() }
@@ -283,8 +285,9 @@ class AiPreviewCard @JvmOverloads constructor(
 
     /** مرحلة المعاينة: قبل التطبيق */
     fun showReady(original: String, suggested: String) {
-        beforeText.text = truncate(original)
+        beforeText.text = original
         afterText.text = suggested
+        findViewById<View>(R.id.preview_scroll).scrollTo(0, 0)
         applyBtn.visibility = VISIBLE
         undoBtn.visibility = GONE
         closeBtn.visibility = VISIBLE
@@ -294,7 +297,7 @@ class AiPreviewCard @JvmOverloads constructor(
 
     /** مرحلة ما بعد التطبيق: يصبح التراجع متاحاً */
     fun showApplied(original: String, applied: String) {
-        beforeText.text = truncate(original)
+        beforeText.text = original
         afterText.text = applied
         applyBtn.visibility = GONE
         undoBtn.visibility = VISIBLE
@@ -307,6 +310,4 @@ class AiPreviewCard @JvmOverloads constructor(
         visibility = GONE
     }
 
-    private fun truncate(text: String): String =
-        if (text.length > 160) text.take(160) + "…" else text
 }

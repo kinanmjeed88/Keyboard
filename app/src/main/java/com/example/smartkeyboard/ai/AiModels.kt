@@ -6,6 +6,7 @@ package com.example.smartkeyboard.ai
  */
 sealed class AiTask(val targetLang: String = "") {
     data object Proofread : AiTask()
+    data object Reply : AiTask()
     data object ReplyToClipboard : AiTask()
     data object Shorten : AiTask()
     data object Enrich : AiTask()
@@ -14,8 +15,8 @@ sealed class AiTask(val targetLang: String = "") {
     fun systemPrompt(): String = when (this) {
         Proofread ->
             "أنت مدقق لغوي محترف. دقق النص إملائياً ونحوياً وعلامات الترقيم باللغة العربية الفصحى أو لغة النص الأصلية. أرجع النص المدقق فقط دون أي شرح أو مقدمات."
-        ReplyToClipboard ->
-            "اكتب رداً مناسباً ومهذباً ومباشراً على التعليق التالي باللغة العربية الفصحى الواضحة. أرجع نص الرد فقط دون أي مقدمات."
+        Reply, ReplyToClipboard ->
+            "افهم مقصد الرسالة وأجب عن السؤال نفسه بدقة، أو اكتب رداً طبيعياً مناسباً إن كانت رسالة. استخدم لغة النص ونبرته، وقدّم الفكرة أو الحل المطلوب مباشرة. لا تختلق معلومات، ولا تبدأ بشكر عام أو تكرر السؤال. عند الغموض الجوهري فقط اطرح سؤالاً محدداً. أعد الرد وحده."
         Shorten ->
             "اختصر النص التالي مع الحفاظ على المعنى الكامل بأسلوب عربي فصيح ومتماسك. أرجع النص المختصر فقط دون أي شرح."
         Enrich ->
@@ -35,7 +36,7 @@ enum class AiTool(val title: String) {
 
     fun toTask(language: String = ""): AiTask = when (this) {
         PROOFREAD -> AiTask.Proofread
-        REPLY -> AiTask.ReplyToClipboard
+        REPLY -> AiTask.Reply
         SHORTEN -> AiTask.Shorten
         ENRICH -> AiTask.Enrich
         TRANSLATE -> AiTask.Translate(language.ifBlank { "الإنجليزية" })
