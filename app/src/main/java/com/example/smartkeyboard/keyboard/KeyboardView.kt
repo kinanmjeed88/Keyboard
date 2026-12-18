@@ -20,7 +20,6 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /** أفعال مفاتيح الوظائف */
 enum class KeyboardAction {
@@ -31,7 +30,6 @@ enum class KeyboardAction {
  * لوحة المفاتيح المخصصة (Views / Custom View — القرار المعتمد §1).
  *
  * تحقق من:
- *  — §3.7 مقبض سحب لتعديل الارتفاع 180–420dp.
  *  — §3.8 ألوان موحّدة للفاتح/الداكن (تُعاد قراءتها من الموارد).
  *  — §3.9 هوامش متساوية وزوايا منتظمة + توسيع Hit Box إلى منتصف الفراغ المجاور.
  *  — §3.12 صف أرقام اختياري مع نسق 123/١٢٣.
@@ -49,9 +47,6 @@ class KeyboardView @JvmOverloads constructor(
 
     /** أداء زر وظيفي */
     var onAction: ((KeyboardAction) -> Unit)? = null
-
-    /** الارتفاع الجديد بالـ dp أثناء/بعد السحب (180–420) */
-    var onHeightDrag: ((Int, Boolean) -> Unit)? = null
 
     /** Label supplied by EditorActionPolicy for the current editor action. */
     var enterLabel: String = "↵"
@@ -105,9 +100,7 @@ class KeyboardView @JvmOverloads constructor(
 
     private var rows: List<List<Layouts.KeyDef>> = emptyList()
     private var placed: List<PlacedKey> = emptyList()
-    private var handleHeight = 0f
     private var halfGap = 0f
-    private var lastDragDp = 0
 
     // ——— الألوان (تُقرأ من الموارد لتوحيد الفاتح/الداكن §3.8) ———
     private class Colors(ctx: Context) {
@@ -137,13 +130,9 @@ class KeyboardView @JvmOverloads constructor(
         color = 0x99000000.toInt()
     }
     private val globe = requireNotNull(ContextCompat.getDrawable(context, R.drawable.ic_kb_language)).mutate()
-    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     // ——— حالة اللمس ———
     private var pressed: PlacedKey? = null
-    private var draggingHeight = false
-    private var startHeightPx = 0
-    private var dragStartY = 0f
     private var spaceDownX = 0f
     private var spaceSwiped = false
     private var suppressUpCommit = false
@@ -264,12 +253,11 @@ class KeyboardView @JvmOverloads constructor(
         val w = width.toFloat()
         val h = height.toFloat()
 
-        handleHeight = 14f * density
         halfGap = 2f * density
         val padH = 3f * density
         val padV = 2.5f * density
 
-        val rowsTop = handleHeight + padV
+        val rowsTop = padV
         val rowsBottom = h - padV
         val rowHeight = (rowsBottom - rowsTop) / rows.size
         // Logical arrays use physical left-to-right key positions for both languages.
@@ -298,12 +286,6 @@ class KeyboardView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         val density = resources.displayMetrics.density
         canvas.drawColor(colors.background)
-
-        // مقبض سحب الارتفاع (§3.7)
-        handlePaint.color = colors.label
-        for (i in -1..1) {
-            canvas.drawCircle(width / 2f + i * 8f * density, handleHeight / 2f, 2f * density, handlePaint)
-        }
 
         val radius = 7f * density
         for (pk in placed) {
@@ -356,18 +338,10 @@ class KeyboardView @JvmOverloads constructor(
                 cancelKeyCallbacks()
                 if (popup != null) dismissPopup()
                 pressed = null
-                draggingHeight = false
                 activePointerId = event.getPointerId(0)
                 suppressUpCommit = false
                 backspaceConsumedOnDown = false
                 backspaceRepeated = false
-                if (event.y <= handleHeight) {
-                    draggingHeight = true
-                    dragStartY = event.rawY
-                    startHeightPx = height
-                    lastDragDp = (height / density).roundToInt()
-                    return true
-                }
                 val key = keyAt(event.x, event.y) ?: return false
                 pressed = key
                 spaceSwiped = false
@@ -390,10 +364,6 @@ class KeyboardView @JvmOverloads constructor(
             MotionEvent.ACTION_POINTER_DOWN -> {
                 // A second finger cancels the gesture rather than creating ghost keys.
                 cancelKeyCallbacks()
-                if (draggingHeight) {
-                    draggingHeight = false
-                    onHeightDrag?.invoke(lastDragDp, true)
-                }
                 pressed = null
                 suppressUpCommit = true
                 invalidate()
@@ -405,15 +375,6 @@ class KeyboardView @JvmOverloads constructor(
                 if (pointerIndex < 0 || popup != null) return true
                 val x = event.getX(pointerIndex)
                 val y = event.getY(pointerIndex)
-                if (draggingHeight) {
-                    val dy = dragStartY - event.rawY
-                    val newDp = ((startHeightPx + dy) / density).roundToInt().coerceIn(180, 420)
-                    if (newDp != lastDragDp) {
-                        lastDragDp = newDp
-                        onHeightDrag?.invoke(newDp, false)
-                    }
-                    return true
-                }
                 val cur = pressed ?: return true
 
                 if (cur.key.kind == Layouts.Kind.SPACE && !spaceSwiped) {
@@ -457,15 +418,6 @@ class KeyboardView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP -> {
-                if (draggingHeight) {
-                    draggingHeight = false
-                    activePointerId = -1
-                    pressed = null
-                    backspaceConsumedOnDown = false
-                    backspaceRepeated = false
-                    onHeightDrag?.invoke(lastDragDp, true)
-                    return true
-                }
                 cancelKeyCallbacks()
                 val key = pressed
                 pressed = null
@@ -495,10 +447,6 @@ class KeyboardView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                if (draggingHeight) {
-                    draggingHeight = false
-                    onHeightDrag?.invoke(lastDragDp, true)
-                }
                 cancelKeyCallbacks()
                 pressed = null
                 activePointerId = -1

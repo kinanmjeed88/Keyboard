@@ -270,13 +270,19 @@ class SmartKeyboardService : InputMethodService() {
         kv.language = currentLang
         kv.setKeyboardLocale(currentLocale)
         kv.showNumberRow = appSettings.showNumberRow
-        kv.arabicNumerals = appSettings.arabicNumerals
+        appSettings.arabicNumerals = currentLang == Layouts.LANG_AR
+        kv.arabicNumerals = currentLang == Layouts.LANG_AR
         kv.refreshTheme(themed)
         updateEnterKey(currentEditorInfo)
 
         kv.onKeyOutput = { out -> commitKeyText(out) }
         kv.onAction = { action -> handleKeyboardAction(action) }
-        kv.onHeightDrag = ::applyKeyboardHeight
+        val resizeHandle: com.example.smartkeyboard.toolbar.KeyboardResizeHandle =
+            tb.findViewById(R.id.keyboard_resize_handle)
+        resizeHandle.readHeightDp = {
+            (cont.height / resources.displayMetrics.density).toInt()
+        }
+        resizeHandle.onHeightChanged = ::applyKeyboardHeight
 
         bindTools(tb)
         tb.onSuggestionSelected = { s -> commitSuggestion(s) }
@@ -601,13 +607,15 @@ class SmartKeyboardService : InputMethodService() {
                 }
                 currentLang = lang
                 currentLocale = locale
+                appSettings.arabicNumerals = lang == Layouts.LANG_AR
                 keyboard?.language = lang
                 keyboard?.setKeyboardLocale(locale)
             }
         }
 
         keyboard?.showNumberRow = appSettings.showNumberRow
-        keyboard?.arabicNumerals = appSettings.arabicNumerals
+        appSettings.arabicNumerals = currentLang == Layouts.LANG_AR
+        keyboard?.arabicNumerals = currentLang == Layouts.LANG_AR
         keyboard?.refreshTheme(themedContext())
         setEmojiVisible(false)
         previewCard?.hideCard()
@@ -1054,7 +1062,9 @@ class SmartKeyboardService : InputMethodService() {
     private fun toggleLanguage() {
         currentLang = if (currentLang == Layouts.LANG_AR) Layouts.LANG_EN else Layouts.LANG_AR
         currentLocale = Locale.forLanguageTag(currentLang)
+        appSettings.arabicNumerals = currentLang == Layouts.LANG_AR
         keyboard?.language = currentLang
+        keyboard?.arabicNumerals = currentLang == Layouts.LANG_AR
         keyboard?.setKeyboardLocale(currentLocale)
         refreshSuggestions()
         updateClipboardChip()

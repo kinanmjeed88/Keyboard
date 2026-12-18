@@ -90,7 +90,7 @@ internal class ToolPanel(
             orientation = VERTICAL
             setPadding(dp(8), dp(4), dp(8), dp(12))
         }
-        if (listStyle) buildList(content, actions) else buildGrid(content, columns, actions)
+        if (listStyle) buildList(content, actions) else buildGrid(content, actions)
         addView(ScrollView(context).apply {
             setFillViewport(true)
             clipToPadding = false
@@ -178,56 +178,49 @@ internal class ToolPanel(
         }
     }
 
-    private fun buildGrid(content: LinearLayout, columns: Int, actions: List<Action>) {
-        val safeColumns = columns.coerceIn(1, 4)
-        actions.groupBy { it.group.orEmpty() }.forEach { (section, sectionActions) ->
-            if (section.isNotBlank()) {
-                content.addView(text(section, 11f, context.getColor(R.color.kb_accent)).apply {
-                    setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-                    setPadding(dp(8), dp(7), dp(8), dp(2))
-                })
+    private fun buildGrid(content: LinearLayout, actions: List<Action>) {
+        // Keep one continuous, source-ordered grid; headings would break the visual stacking.
+        val safeColumns = if (resources.configuration.screenWidthDp >= 390) 6 else 5
+        actions.chunked(safeColumns).forEach { rowActions ->
+            val row = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.TOP
             }
-            sectionActions.chunked(safeColumns).forEach { rowActions ->
-                val row = LinearLayout(context).apply {
-                    orientation = HORIZONTAL
-                    gravity = Gravity.TOP
-                }
-                rowActions.forEach { action ->
-                    val cell = LinearLayout(context).apply {
-                        orientation = VERTICAL
-                        gravity = Gravity.CENTER
-                        minimumHeight = dp(72)
-                        setPadding(dp(4), dp(5), dp(4), dp(5))
-                        setBackgroundResource(R.drawable.bg_tool_card)
-                        isClickable = true
-                        isFocusable = true
-                        val stateDescription = action.selected?.let {
-                            context.getString(if (it) R.string.tool_enabled else R.string.tool_disabled)
-                        }
-                        contentDescription = listOfNotNull(action.label, action.detail, stateDescription)
-                            .joinToString("، ")
-                        applyRipple(this)
-                        setOnClickListener { action.run() }
-                        addView(icon(action, 32))
-                        addView(text(
-                            if (action.selected == true) "${action.label}  ✓" else action.label,
-                            12f
-                        ).apply {
-                            gravity = Gravity.CENTER
-                            maxLines = 2
-                            ellipsize = android.text.TextUtils.TruncateAt.END
-                            setPadding(0, dp(3), 0, 0)
-                        })
+            rowActions.forEach { action ->
+                val cell = LinearLayout(context).apply {
+                    orientation = VERTICAL
+                    gravity = Gravity.CENTER
+                    minimumHeight = dp(56)
+                    setPadding(dp(2), dp(2), dp(2), dp(2))
+                    isClickable = true
+                    isFocusable = true
+                    val stateDescription = action.selected?.let {
+                        context.getString(if (it) R.string.tool_enabled else R.string.tool_disabled)
                     }
-                    row.addView(cell, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                        setMargins(dp(2), dp(2), dp(2), dp(2))
+                    contentDescription = listOfNotNull(action.label, action.detail, stateDescription)
+                        .joinToString("، ")
+                    applyRipple(this)
+                    setOnClickListener { action.run() }
+                    addView(icon(action, 32))
+                    addView(text(
+                        if (action.selected == true) "${action.label}  ✓" else action.label,
+                        9f
+                    ).apply {
+                        gravity = Gravity.CENTER
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(0, dp(1), 0, 0)
                     })
                 }
-                repeat(safeColumns - rowActions.size) {
-                    row.addView(Space(context), LayoutParams(0, dp(1), 1f))
-                }
-                content.addView(row)
+                row.addView(cell, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(1), dp(1), dp(1), dp(1))
+                })
             }
+            repeat(safeColumns - rowActions.size) {
+                row.addView(Space(context), LayoutParams(0, dp(1), 1f))
+            }
+            content.addView(row)
         }
     }
+
 }

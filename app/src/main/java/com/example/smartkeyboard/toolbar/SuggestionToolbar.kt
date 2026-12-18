@@ -29,7 +29,9 @@ class SuggestionToolbar @JvmOverloads constructor(
     private val chipContainer: LinearLayout
     private val aiToolsButton: ImageButton
     private val messageView: TextView
-    private val suggestionsScroll: View
+    private val suggestionsScrolls: List<View>
+    private val resizeHandle: View
+    private val secondaryChipContainer: LinearLayout
     private val suggestionsRow: View
 
     private var suggestionStripEnabled = true
@@ -43,9 +45,14 @@ class SuggestionToolbar @JvmOverloads constructor(
         orientation = VERTICAL
         LayoutInflater.from(context).inflate(R.layout.view_suggestion_toolbar, this, true)
         chipContainer = findViewById(R.id.suggestions_chip_container)
+        secondaryChipContainer = findViewById(R.id.suggestions_chip_container_secondary)
         aiToolsButton = findViewById(R.id.ai_tools_button)
         messageView = findViewById(R.id.toolbar_message)
-        suggestionsScroll = findViewById(R.id.suggestions_scroll)
+        suggestionsScrolls = listOf(
+            findViewById(R.id.suggestions_scroll_secondary),
+            findViewById(R.id.suggestions_scroll)
+        )
+        resizeHandle = findViewById(R.id.keyboard_resize_handle)
         suggestionsRow = findViewById(R.id.suggestions_row)
         aiToolsButton.setOnClickListener { onOpenAi?.invoke() }
     }
@@ -82,10 +89,13 @@ class SuggestionToolbar @JvmOverloads constructor(
     private fun renderChips() {
         if (messageActive) return
         removeCallbacks(hideMessageRunnable)
-        messageView.visibility = GONE
-        suggestionsScroll.visibility = VISIBLE
+        messageView.visibility = INVISIBLE
+        resizeHandle.visibility = VISIBLE
+        suggestionsScrolls.forEach { it.visibility = VISIBLE }
         chipContainer.removeAllViews()
+        secondaryChipContainer.removeAllViews()
 
+        val rendered = mutableListOf<Pair<View, Int>>()
         if (clipboardChipVisible) {
             val preview = clipboardPreview.lineSequence().firstOrNull()?.trim().orEmpty()
             val label = if (preview.isEmpty()) {
@@ -102,37 +112,49 @@ class SuggestionToolbar @JvmOverloads constructor(
             val paste = buildChip(label, onClick = { onClipboardAction?.invoke() },
                 onLongClick = { onClipboardAiAction?.invoke() })
             paste.maxWidth = dp(180)
-            paste.textSize = 14f
+            paste.textSize = 13f
             paste.ellipsize = TextUtils.TruncateAt.END
             chip.addView(paste, LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT
             ))
             chip.addView(TextView(context).apply {
                 text = "×"
-                textSize = 20f
+                textSize = 12f
                 gravity = Gravity.CENTER
                 minWidth = dp(40)
-                minHeight = dp(32)
+                minHeight = dp(23)
                 setTextColor(context.getColor(R.color.chip_text))
                 contentDescription = context.getString(R.string.clipboard_hide_description)
                 applyPressFeedback(this)
                 setOnClickListener { onClipboardDismiss?.invoke() }
             }, LayoutParams(dp(48), LayoutParams.MATCH_PARENT))
-            chipContainer.addView(chip, LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT
-            ).apply { marginEnd = dp(8) })
+            rendered += chip to 8
         }
 
-        // Clipboard visibility never reduces the number of available suggestions.
-        for (s in lastSuggestions) {
-            val suggestion = buildChip(s, onClick = { onSuggestionSelected?.invoke(s) })
-            suggestion.textSize = 14f
-            suggestion.minWidth = dp(40)
-            suggestion.contentDescription = s
-            chipContainer.addView(suggestion, LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT
-            ).apply { marginEnd = dp(4) })
+        // Keep source order while balancing suggestions on both sides of the fixed center handle.
+        for (suggestionText in lastSuggestions) {
+            val suggestion = buildChip(suggestionText, onClick = {
+                onSuggestionSelected?.invoke(suggestionText)
+            }).apply {
+                textSize = 14f
+                minWidth = dp(40)
+                contentDescription = suggestionText
+            }
+            rendered += suggestion to 4
         }
+
+        val rightCount = (rendered.size + 1) / 2
+        rendered.forEachIndexed { index, (chip, spacing) ->
+            val target = if (index < rightCount) chipContainer else secondaryChipContainer
+            target.addView(chip, LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT
+            ).apply { marginEnd = dp(spacing) })
+        }
+    }
+
+    private fun setSuggestionScrollsVisible(visible: Boolean) {
+        val target = if (visible) VISIBLE else GONE
+        suggestionsScrolls.forEach { it.visibility = target }
     }
 
     private fun buildChip(
@@ -185,7 +207,8 @@ class SuggestionToolbar @JvmOverloads constructor(
     fun showMessage(text: String, isError: Boolean = false, autoHideMs: Long = 2500) {
         removeCallbacks(hideMessageRunnable)
         messageActive = true
-        suggestionsScroll.visibility = GONE
+        setSuggestionScrollsVisible(false)
+        resizeHandle.visibility = GONE
         messageView.visibility = VISIBLE
         messageView.text = text
         messageView.setTextColor(
@@ -197,8 +220,9 @@ class SuggestionToolbar @JvmOverloads constructor(
     private fun showMessageInternal(text: String?) {
         if (text == null) {
             messageActive = false
-            messageView.visibility = GONE
-            suggestionsScroll.visibility = VISIBLE
+            messageView.visibility = INVISIBLE
+            resizeHandle.visibility = VISIBLE
+            setSuggestionScrollsVisible(true)
             renderChips()
         }
     }
@@ -206,8 +230,9 @@ class SuggestionToolbar @JvmOverloads constructor(
     fun clearMessage() {
         removeCallbacks(hideMessageRunnable)
         messageActive = false
-        messageView.visibility = GONE
-        suggestionsScroll.visibility = VISIBLE
+        messageView.visibility = INVISIBLE
+        resizeHandle.visibility = VISIBLE
+        setSuggestionScrollsVisible(true)
         aiToolsButton.visibility = VISIBLE
         renderChips()
     }

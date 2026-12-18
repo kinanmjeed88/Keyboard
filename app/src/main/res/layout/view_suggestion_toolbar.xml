@@ -64,43 +64,82 @@
     <LinearLayout
         android:id="@+id/suggestions_row"
         android:layout_width="match_parent"
-        android:layout_height="32dp"
+        android:layout_height="23dp"
         android:background="@color/toolbar_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="6dp"
         android:paddingEnd="6dp">
 
-        <HorizontalScrollView
-            android:id="@+id/suggestions_scroll"
+        <FrameLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:fillViewport="false"
-            android:overScrollMode="ifContentScrolls"
-            android:scrollbars="none">
+            android:layout_weight="1">
 
             <LinearLayout
-                android:id="@+id/suggestions_chip_container"
-                android:layout_width="wrap_content"
+                android:id="@+id/suggestions_strip"
+                android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:gravity="center_vertical"
-                android:orientation="horizontal" />
-        </HorizontalScrollView>
+                android:layoutDirection="ltr"
+                android:orientation="horizontal">
 
-        <!-- حالة الرسائل/التقدم (يحل محل الرقاقات داخل الارتفاع الثابت) -->
-        <TextView
-            android:id="@+id/toolbar_message"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:layout_marginStart="8dp"
-            android:background="@color/toolbar_bg"
-            android:gravity="center_vertical"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:textColor="@color/chip_text"
-            android:textSize="14sp"
-            android:visibility="gone" />
+                <HorizontalScrollView
+                    android:id="@+id/suggestions_scroll_secondary"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:fillViewport="false"
+                    android:overScrollMode="ifContentScrolls"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/suggestions_chip_container_secondary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:gravity="center_vertical"
+                        android:layoutDirection="rtl"
+                        android:orientation="horizontal" />
+                </HorizontalScrollView>
+
+                <com.example.smartkeyboard.toolbar.KeyboardResizeHandle
+                    android:id="@+id/keyboard_resize_handle"
+                    android:layout_width="40dp"
+                    android:layout_height="match_parent"
+                    android:contentDescription="اسحب لتغيير ارتفاع لوحة المفاتيح" />
+
+                <HorizontalScrollView
+                    android:id="@+id/suggestions_scroll"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:fillViewport="false"
+                    android:overScrollMode="ifContentScrolls"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/suggestions_chip_container"
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:gravity="center_vertical"
+                        android:layoutDirection="rtl"
+                        android:orientation="horizontal" />
+                </HorizontalScrollView>
+            </LinearLayout>
+
+            <!-- Temporary status feedback spans both suggestion areas, not the handle. -->
+            <TextView
+                android:id="@+id/toolbar_message"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_marginStart="8dp"
+                android:background="@color/toolbar_bg"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:textColor="@color/chip_text"
+                android:textSize="14sp"
+                android:visibility="invisible" />
+        </FrameLayout>
     </LinearLayout>
 </merge>
