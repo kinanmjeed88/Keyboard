@@ -1,6 +1,7 @@
 package com.example.smartkeyboard.ime
 
 import android.content.Context
+import android.graphics.Typeface
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -11,6 +12,7 @@ import com.example.smartkeyboard.R
 import com.example.smartkeyboard.data.SecurePrefs
 import com.example.smartkeyboard.toolbar.PanelNavigation
 
+/** Clipboard history panel, styled around compact, independently actionable clipboard cards. */
 internal class ClipPanel(
     context: Context,
     private val history: ClipHistory,
@@ -32,84 +34,97 @@ internal class ClipPanel(
         setBackgroundColor(context.getColor(R.color.kb_background))
         addView(LayoutInflater.from(context).inflate(R.layout.view_panel_header, this, false))
         PanelNavigation.bind(this, context.getString(R.string.clipboard_panel_title), close)
-        addView(ScrollView(context).apply { addView(body) }, LayoutParams(-1, 0, 1f))
+        addView(ScrollView(context).apply {
+            isFillViewport = true
+            addView(body)
+        }, LayoutParams(-1, 0, 1f))
+        history.onChange = { post { render() } }
+        render()
     }
 
-    private fun LinearLayout.action(label: String, click: () -> Unit) {
+    private fun label(text: String, size: Float = 13f, bold: Boolean = false): TextView = TextView(context).apply {
+        this.text = text
+        textSize = size
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+        setTextColor(context.getColor(R.color.kb_key_label))
+        setPadding(pad, pad, pad, pad)
+    }
+
+    private fun LinearLayout.action(text: String, click: () -> Unit, prominent: Boolean = false) {
         addView(TextView(context).apply {
-            text = label
+            this.text = text
             gravity = Gravity.CENTER
-            textSize = 14f
-            setTextColor(context.getColor(R.color.kb_key_label))
-            setPadding(pad, pad, pad, pad)
-            minimumHeight = pad * 6
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(context.getColor(if (prominent) R.color.kb_accent else R.color.kb_key_special_label))
+            setPadding(pad, pad / 2, pad, pad / 2)
+            minHeight = pad * 4
+            isClickable = true
+            isFocusable = true
             setOnClickListener { click() }
         }, LayoutParams(0, -2, 1f))
     }
 
     fun render() {
         body.removeAllViews()
-        body.addView(LinearLayout(context).apply {
-            if (prefs.historyEnabled) {
-                action("مسح الأخير") { history.clearRecent() }
-                action(if (confirming) "تأكيد الحذف" else "إيقاف ومسح") {
-                    if (confirming) {
-                        prefs.historyEnabled = false
-                        history.clearAll()
-                        confirming = false
-                    } else confirming = true
-                    render()
-                }
-            }
-        })
         if (!prefs.historyEnabled) {
-            body.addView(TextView(context).apply {
-                text = "حفظ آخر ٥٠ نصاً كاملاً والمثبّتات مشفّرة على الجهاز، بدءاً من النص الحالي. قد تتضمن النسخ معلومات خاصة."
-                setPadding(pad, pad, pad, pad)
-                setTextColor(context.getColor(R.color.kb_key_label))
-            })
+            body.addView(label("سجل الحافظة متوقف", 17f, true))
+            body.addView(label("فعّل السجل لحفظ آخر ٥٠ نصاً والمقاطع المثبّتة بشكل مشفّر على هذا الجهاز. قد تحتوي النصوص المنسوخة على معلومات خاصة."))
             body.addView(LinearLayout(context).apply {
-                action("تفعيل السجل") { prefs.historyEnabled = true; capture(); render() }
+                action("تفعيل سجل الحافظة", { prefs.historyEnabled = true; capture(); render() }, true)
             })
             return
         }
-        val matches = history.entries.filter { it.text.contains(query, true) }
-        if (query.isNotEmpty()) body.addView(LinearLayout(context).apply {
-            action("إلغاء البحث: ${query.take(30)}") { query = "" }
-        })
-        if (matches.isEmpty()) body.addView(TextView(context).apply {
-            text = "لا توجد نصوص"; gravity = Gravity.CENTER
-            setTextColor(context.getColor(R.color.kb_key_label))
-        })
-        for (pinned in listOf(false, true)) {
-            val group = matches.filter { it.pinned == pinned }
-            if (group.isEmpty()) continue
-            body.addView(TextView(context).apply {
-                text = if (pinned) "المثبّتة" else "الأخيرة"
-                setPadding(pad, pad, pad, pad)
-                setTextColor(context.getColor(R.color.kb_key_label))
+
+        val all = history.entries
+        val matching = all.filter { it.text.contains(query, ignoreCase = true) }
+        val pinned = matching.filter { it.pinned }
+        val recent = matching.filterNot { it.pinned }
+        body.addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label("${all.size} / ٥٠ عنصر", 12f), LayoutParams(0, -2, 1f))
+            action("مسح الأخيرة", { history.clearRecent(); render() })
+            action(if (confirming) "تأكيد المسح" else "مسح الكل", {
+                if (confirming) { history.clearAll(); confirming = false }
+                else confirming = true
+                render()
             })
-            group.chunked(2).forEach { pair ->
-                body.addView(LinearLayout(context).apply {
-                    pair.forEach { entry ->
-                        addView(LinearLayout(context).apply {
-                            orientation = VERTICAL
-                            setBackgroundResource(R.drawable.bg_chip)
-                            addView(TextView(context).apply {
-                                text = entry.text.take(240)
-                                setLines(3)
-                                setPadding(pad, pad, pad, 0)
-                                setTextColor(context.getColor(R.color.kb_key_label))
-                                setOnClickListener { paste(entry.text) }
-                            })
-                            addView(LinearLayout(context).apply {
-                                action(if (pinned) "إلغاء" else "تثبيت") { history.pin(entry) }
-                                action("حذف") { history.delete(entry) }
-                            })
-                        }, LayoutParams(0, -2, 1f).apply { setMargins(pad, pad, pad, pad) })
-                    }
+        })
+        if (confirming) body.addView(label("سيتم حذف سجل الحافظة بالكامل. اضغط تأكيد المسح للمتابعة."))
+        if (query.isNotEmpty()) body.addView(LinearLayout(context).apply {
+            action("إلغاء البحث · ${query.take(28)}", { query = "" })
+        })
+        if (matching.isEmpty()) {
+            body.addView(label(if (query.isEmpty()) "لا توجد مقاطع محفوظة بعد. انسخ نصاً ثم افتح الحافظة ليظهر هنا." else "لا توجد نتائج مطابقة للبحث.", 14f))
+            return
+        }
+        if (pinned.isNotEmpty()) section("المثبّتة", pinned, true)
+        if (recent.isNotEmpty()) section("الأخيرة", recent, false)
+    }
+
+    private fun section(title: String, entries: List<ClipHistory.Entry>, pinned: Boolean) {
+        body.addView(label("$title  ·  ${entries.size}", 14f, true))
+        entries.forEach { entry ->
+            body.addView(LinearLayout(context).apply {
+                orientation = VERTICAL
+                setBackgroundResource(R.drawable.bg_clipboard_item)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { paste(entry.text) }
+                addView(TextView(context).apply {
+                    text = entry.text
+                    maxLines = 4
+                    textSize = 14f
+                    setPadding(pad, pad, pad, 0)
+                    setTextColor(context.getColor(R.color.kb_key_label))
+                    setOnClickListener { paste(entry.text) }
                 })
-            }
+                addView(LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    action(if (pinned) "إلغاء التثبيت" else "تثبيت", { history.pin(entry) }, pinned)
+                    action("حذف", { history.delete(entry) })
+                })
+            }, LayoutParams(-1, -2).apply { setMargins(pad, pad / 2, pad, pad / 2) })
         }
     }
 }
