@@ -105,4 +105,26 @@ class AppSettings(context: Context) {
     var arabicNumerals: Boolean
         get() = prefs.getBoolean("arabic_numerals", true)
         set(value) = prefs.edit().putBoolean("arabic_numerals", value).apply()
+
+    /** Independent user controls; editor policy can still impose stricter limits. */
+    var learningEnabled: Boolean
+        get() = prefs.getBoolean("learning_enabled", true)
+        set(value) = prefs.edit().putBoolean("learning_enabled", value).apply()
+
+    var suggestionsEnabled: Boolean
+        get() = prefs.getBoolean("suggestions_enabled", true)
+        set(value) = prefs.edit().putBoolean("suggestions_enabled", value).apply()
+
+    var aiToolsEnabled: Boolean
+        get() = prefs.getBoolean("ai_tools_enabled", true)
+        set(value) = prefs.edit().putBoolean("ai_tools_enabled", value).apply()
+
+    var clipboardQuickActionEnabled: Boolean
+        get() = prefs.getBoolean("clipboard_quick_action_enabled", true)
+        set(value) = prefs.edit().putBoolean("clipboard_quick_action_enabled", value).apply()
+
+    /** Automatic network proofreading is opt-in and off after a fresh install. */
+    var autoProofreadEnabled: Boolean
+        get() = prefs.getBoolean("auto_proofread", false)
+        set(value) = prefs.edit().putBoolean("auto_proofread", value).apply()
 }

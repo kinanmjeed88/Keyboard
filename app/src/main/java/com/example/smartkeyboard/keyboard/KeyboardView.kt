@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -16,6 +17,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.example.smartkeyboard.R
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -50,11 +52,19 @@ class KeyboardView @JvmOverloads constructor(
     /** الارتفاع الجديد بالـ dp أثناء/بعد السحب (180–420) */
     var onHeightDrag: ((Int, Boolean) -> Unit)? = null
 
+    /** Label supplied by EditorActionPolicy for the current editor action. */
+    var enterLabel: String = "↵"
+        set(value) {
+            if (field == value) return
+            field = value
+            rebuild()
+        }
+
     var language: String = Layouts.LANG_AR
         set(value) {
             if (field == value) return
             field = value
-            shift = false
+            shiftController.reset()
             pageLetters = true
             layoutDirection =
                 if (value == Layouts.LANG_AR) LAYOUT_DIRECTION_RTL else LAYOUT_DIRECTION_LTR
@@ -72,7 +82,7 @@ class KeyboardView @JvmOverloads constructor(
         }
 
     private var pageLetters = true
-    private var shift = false
+    private val shiftController = ShiftController()
 
     private data class PlacedKey(
         val key: Layouts.KeyDef,
@@ -125,12 +135,16 @@ class KeyboardView @JvmOverloads constructor(
     private var spaceSwiped = false
     private var suppressUpCommit = false
     private var popup: PopupWindow? = null
+    private var activePointerId = -1
+    private var backspaceConsumedOnDown = false
+    private var backspaceRepeated = false
 
     private val longPressRunnable = Runnable { showSecondaryPopup() }
 
     private val backspaceRepeatRunnable = object : Runnable {
         override fun run() {
             if (pressed?.key?.kind == Layouts.Kind.BACKSPACE) {
+                backspaceRepeated = true
                 onAction?.invoke(KeyboardAction.BACKSPACE)
                 postDelayed(this, BACKSPACE_REPEAT_MS)
             }
@@ -150,19 +164,42 @@ class KeyboardView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun toggleShift() { shift = !shift; rebuild() }
+    fun toggleShift() {
+        shiftController.onShiftClick(SystemClock.uptimeMillis())
+        rebuild()
+    }
 
-    fun togglePage() { pageLetters = !pageLetters; rebuild() }
+    /** Call after committing text so one-shot Shift does not remain latched. */
+    fun onCharacterCommitted() {
+        val before = shiftController.snapshot()
+        val after = shiftController.onCharacterCommitted()
+        if (before != after) rebuild()
+    }
+
+    fun togglePage() {
+        pageLetters = !pageLetters
+        shiftController.reset()
+        rebuild()
+    }
 
     fun isLettersPage(): Boolean = pageLetters
 
     private fun rebuild() {
+        val desiredDirection = if (language == Layouts.LANG_AR) {
+            LAYOUT_DIRECTION_RTL
+        } else {
+            LAYOUT_DIRECTION_LTR
+        }
+        if (layoutDirection != desiredDirection) layoutDirection = desiredDirection
+        val shiftState = shiftController.snapshot()
         rows = Layouts.buildRows(
             lang = language,
             pageLetters = pageLetters,
             showNumberRow = showNumberRow,
             arabicNumerals = arabicNumerals,
-            shift = shift
+            shift = shiftState.shifted,
+            capsLock = shiftState.capsLocked,
+            enterLabel = enterLabel
         )
         // A language, page or numeral change does not necessarily trigger onSizeChanged.
         computePlaced()
@@ -177,9 +214,12 @@ class KeyboardView @JvmOverloads constructor(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val density = resources.displayMetrics.density
+        val desiredWidth = max(suggestedMinimumWidth, (320 * density).toInt())
+        val desiredHeight = max(suggestedMinimumHeight, (280 * density).toInt())
         setMeasuredDimension(
-            resolveSize(suggestedMinimumWidth, widthMeasureSpec),
-            resolveSize(suggestedMinimumHeight, heightMeasureSpec)
+            resolveSize(desiredWidth, widthMeasureSpec),
+            resolveSize(desiredHeight, heightMeasureSpec)
         )
     }
 
@@ -208,7 +248,7 @@ class KeyboardView @JvmOverloads constructor(
         val rowsTop = handleHeight + padV
         val rowsBottom = h - padV
         val rowHeight = (rowsBottom - rowsTop) / rows.size
-        // Layouts specifies physical left-to-right positions independently of text direction.
+        // Logical rows are mirrored for RTL; cells remain adjacent for stable hit regions.
 
         val result = ArrayList<PlacedKey>(rows.sumOf { it.size })
         for ((rowIndex, row) in rows.withIndex()) {
@@ -218,9 +258,15 @@ class KeyboardView @JvmOverloads constructor(
             var cumulative = 0f
             for (key in row) {
                 val cellW = usable * key.weight / totalWeight
-                val cellLeft = padH + cumulative
-                cumulative += cellW
-                val cell = RectF(cellLeft, rowTop, cellLeft + cellW, rowTop + rowHeight)
+                val cell = if (layoutDirection == LAYOUT_DIRECTION_RTL) {
+                    val cellRight = w - padH - cumulative
+                    cumulative += cellW
+                    RectF(cellRight - cellW, rowTop, cellRight, rowTop + rowHeight)
+                } else {
+                    val cellLeft = padH + cumulative
+                    cumulative += cellW
+                    RectF(cellLeft, rowTop, cellLeft + cellW, rowTop + rowHeight)
+                }
                 val visual = RectF(
                     cell.left + halfGap,
                     cell.top + halfGap * 2,
@@ -258,10 +304,8 @@ class KeyboardView @JvmOverloads constructor(
                 isPressed -> colors.keyPressed
                 else -> colors.keyBg
             }
-            if (!k.isSpecial || isPressed) {
-                canvas.drawRoundRect(r, radius, radius, paint)
-                canvas.drawRoundRect(r, radius, radius, outline)
-            }
+            canvas.drawRoundRect(r, radius, radius, paint)
+            canvas.drawRoundRect(r, radius, radius, outline)
 
             textPaint.color = when {
                 k.isAccent && isPressed -> colors.accentLabel
@@ -295,7 +339,14 @@ class KeyboardView @JvmOverloads constructor(
         val density = resources.displayMetrics.density
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                // منطقة المقبض العلوي: سحب تعديل الارتفاع (§3.7)
+                cancelKeyCallbacks()
+                if (popup != null) dismissPopup()
+                pressed = null
+                draggingHeight = false
+                activePointerId = event.getPointerId(0)
+                suppressUpCommit = false
+                backspaceConsumedOnDown = false
+                backspaceRepeated = false
                 if (event.y <= handleHeight) {
                     draggingHeight = true
                     dragStartY = event.rawY
@@ -306,22 +357,40 @@ class KeyboardView @JvmOverloads constructor(
                 val key = keyAt(event.x, event.y) ?: return false
                 pressed = key
                 spaceSwiped = false
-                suppressUpCommit = false
                 spaceDownX = event.x
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 when (key.key.kind) {
-                    Layouts.Kind.BACKSPACE ->
+                    Layouts.Kind.BACKSPACE -> {
+                        backspaceConsumedOnDown = true
+                        onAction?.invoke(KeyboardAction.BACKSPACE)
                         postDelayed(backspaceRepeatRunnable, BACKSPACE_REPEAT_DELAY_MS)
-                    else ->
-                        if (key.key.secondaries.isNotEmpty()) {
-                            postDelayed(longPressRunnable, LONG_PRESS_MS)
-                        }
+                    }
+                    else -> if (key.key.secondaries.isNotEmpty()) {
+                        postDelayed(longPressRunnable, LONG_PRESS_MS)
+                    }
                 }
                 invalidate()
                 return true
             }
 
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // A second finger cancels the gesture rather than creating ghost keys.
+                cancelKeyCallbacks()
+                if (draggingHeight) {
+                    draggingHeight = false
+                    onHeightDrag?.invoke(lastDragDp, true)
+                }
+                pressed = null
+                suppressUpCommit = true
+                invalidate()
+                return true
+            }
+
             MotionEvent.ACTION_MOVE -> {
+                val pointerIndex = event.findPointerIndex(activePointerId)
+                if (pointerIndex < 0 || popup != null) return true
+                val x = event.getX(pointerIndex)
+                val y = event.getY(pointerIndex)
                 if (draggingHeight) {
                     val dy = dragStartY - event.rawY
                     val newDp = ((startHeightPx + dy) / density).roundToInt().coerceIn(180, 420)
@@ -331,11 +400,10 @@ class KeyboardView @JvmOverloads constructor(
                     }
                     return true
                 }
-                val cur = pressed ?: return false
+                val cur = pressed ?: return true
 
-                // سحب أفقي على المسافة = تبديل اللغة (§3.13)
                 if (cur.key.kind == Layouts.Kind.SPACE && !spaceSwiped) {
-                    if (abs(event.x - spaceDownX) > 40f * density) {
+                    if (abs(x - spaceDownX) > 40f * density) {
                         spaceSwiped = true
                         suppressUpCommit = true
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -344,39 +412,60 @@ class KeyboardView @JvmOverloads constructor(
                     return true
                 }
 
-                val over = keyAt(event.x, event.y)
+                val over = keyAt(x, y)
                 if (over === cur) return true
                 cancelKeyCallbacks()
+                backspaceConsumedOnDown = false
+                backspaceRepeated = false
                 pressed = over
                 if (over != null) {
                     when (over.key.kind) {
                         Layouts.Kind.BACKSPACE ->
                             postDelayed(backspaceRepeatRunnable, BACKSPACE_REPEAT_DELAY_MS)
-                        else ->
-                            if (over.key.secondaries.isNotEmpty()) {
-                                postDelayed(longPressRunnable, LONG_PRESS_MS)
-                            }
+                        else -> if (over.key.secondaries.isNotEmpty()) {
+                            postDelayed(longPressRunnable, LONG_PRESS_MS)
+                        }
                     }
                 }
                 invalidate()
                 return true
             }
 
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (event.getPointerId(event.actionIndex) == activePointerId) {
+                    cancelKeyCallbacks()
+                    pressed = null
+                    activePointerId = -1
+                    suppressUpCommit = true
+                    invalidate()
+                }
+                return true
+            }
+
             MotionEvent.ACTION_UP -> {
                 if (draggingHeight) {
                     draggingHeight = false
+                    activePointerId = -1
+                    pressed = null
+                    backspaceConsumedOnDown = false
+                    backspaceRepeated = false
                     onHeightDrag?.invoke(lastDragDp, true)
                     return true
                 }
                 cancelKeyCallbacks()
                 val key = pressed
                 pressed = null
+                activePointerId = -1
                 invalidate()
-                if (key != null && !suppressUpCommit) {
+                if (key != null && !suppressUpCommit && popup == null) {
                     when (key.key.kind) {
                         Layouts.Kind.SPACE -> onKeyOutput?.invoke(" ")
                         Layouts.Kind.CHAR -> onKeyOutput?.invoke(key.key.output)
-                        Layouts.Kind.BACKSPACE -> onAction?.invoke(KeyboardAction.BACKSPACE)
+                        Layouts.Kind.BACKSPACE -> {
+                            if (!backspaceConsumedOnDown && !backspaceRepeated) {
+                                onAction?.invoke(KeyboardAction.BACKSPACE)
+                            }
+                        }
                         Layouts.Kind.ENTER -> onAction?.invoke(KeyboardAction.ENTER)
                         Layouts.Kind.SHIFT -> onAction?.invoke(KeyboardAction.SHIFT)
                         Layouts.Kind.SWITCH_LANGUAGE ->
@@ -386,6 +475,8 @@ class KeyboardView @JvmOverloads constructor(
                         Layouts.Kind.MIC -> onAction?.invoke(KeyboardAction.MIC)
                     }
                 }
+                backspaceConsumedOnDown = false
+                backspaceRepeated = false
                 return true
             }
 
@@ -396,6 +487,10 @@ class KeyboardView @JvmOverloads constructor(
                 }
                 cancelKeyCallbacks()
                 pressed = null
+                activePointerId = -1
+                backspaceConsumedOnDown = false
+                backspaceRepeated = false
+                suppressUpCommit = true
                 invalidate()
                 return true
             }
@@ -419,19 +514,21 @@ class KeyboardView @JvmOverloads constructor(
         val pad = (8 * density).toInt()
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
+            layoutDirection = this@KeyboardView.layoutDirection
             setBackgroundResource(R.drawable.bg_preview_card)
             setPadding(pad, pad / 2, pad, pad / 2)
             gravity = Gravity.CENTER_VERTICAL
         }
         for (opt in options) {
             val tv = TextView(context).apply {
-                text = opt
+                text = if (opt == "\n") "↵" else opt
+                contentDescription = if (opt == "\n") "سطر جديد" else opt
                 textSize = 20f
                 setTextColor(colors.label)
                 setPadding(pad, pad / 2, pad, pad / 2)
                 setOnClickListener {
-                    onKeyOutput?.invoke(opt)
                     dismissPopup()
+                    onKeyOutput?.invoke(opt)
                 }
             }
             row.addView(tv)
@@ -449,21 +546,46 @@ class KeyboardView @JvmOverloads constructor(
         val yAbove = (key.visual.top - popupH - 4 * density).roundToInt()
         val y = yAbove.coerceAtLeast(0)
 
-        val win = PopupWindow(row, popupW, popupH, true).apply {
-            isOutsideTouchable = true
-            elevation = 10f * density
+        val win = PopupWindow(row, popupW.coerceAtLeast(1), popupH.coerceAtLeast(1), true)
+        win.isOutsideTouchable = true
+        win.elevation = 10f * density
+        win.setOnDismissListener {
+            if (popup === win) popup = null
+            pressed = null
+            suppressUpCommit = true
+            invalidate()
         }
         popup = win
-        win.showAtLocation(this, Gravity.TOP or Gravity.START, x, y)
+        val location = IntArray(2)
+        getLocationOnScreen(location)
+        val below = (key.visual.bottom + 4 * density).roundToInt()
+            .coerceAtMost((height - popupH).coerceAtLeast(0))
+        val actualY = if (yAbove >= 0) yAbove else below
+        try {
+            win.showAtLocation(
+                this,
+                Gravity.NO_GRAVITY,
+                location[0] + x,
+                location[1] + actualY
+            )
+        } catch (_: RuntimeException) {
+            dismissPopup()
+        }
     }
 
     private fun dismissPopup() {
-        popup?.dismiss()
+        val old = popup
         popup = null
+        old?.setOnDismissListener(null)
+        old?.dismiss()
+        pressed = null
+        suppressUpCommit = true
+        invalidate()
     }
 
     override fun onDetachedFromWindow() {
         cancelKeyCallbacks()
+        activePointerId = -1
         dismissPopup()
         super.onDetachedFromWindow()
     }

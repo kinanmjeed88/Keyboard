@@ -8,18 +8,12 @@ import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 
-/**
- * نشاط وسيط لطلب صلاحية الميكروفون (§3.11):
- * يُطلب الإذن عند الحاجة فقط، ويعيد النتيجة إلى خدمة الكيبورد
- * عبر مؤشّر في العملية نفسها (الخدمات لا تملك startActivityForResult).
- */
+/** Single in-process permission request for the IME's microphone action. */
 class PermissionProxyActivity : AppCompatActivity() {
-
     private var delivered = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         if (granted) {
@@ -27,7 +21,6 @@ class PermissionProxyActivity : AppCompatActivity() {
             finish()
             return
         }
-
         ActivityCompat.requestPermissions(
             this,
             arrayOf(Manifest.permission.RECORD_AUDIO),
@@ -42,9 +35,10 @@ class PermissionProxyActivity : AppCompatActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_MIC) {
-            val granted = grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            deliver(granted)
+            deliver(
+                grantResults.isNotEmpty() &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED
+            )
         } else {
             deliver(false)
         }
@@ -52,7 +46,7 @@ class PermissionProxyActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        // إن أُغلق النشاط دون نتيجة (زر الرجوع) نعيد فشلاً حتى لا يعلّق الطلب
+        // Back/outside cancellation must not leave the IME waiting forever.
         if (!delivered) deliver(false)
         super.onDestroy()
     }
@@ -60,19 +54,37 @@ class PermissionProxyActivity : AppCompatActivity() {
     private fun deliver(granted: Boolean) {
         if (delivered) return
         delivered = true
-        val cb = pendingCallback
+        val callback = pendingCallback
         pendingCallback = null
-        cb?.invoke(granted)
+        callback?.invoke(granted)
     }
 
     companion object {
         private const val REQ_MIC = 9021
+        // Requests originate on the main thread. Do not replace an outstanding
+        // callback: doing so could deliver one field's result to another field.
         private var pendingCallback: ((Boolean) -> Unit)? = null
 
-        /** تشغيل النشاط وإرجاع النتيجة عبر [onResult] (على الخيط الرئيسي) */
+        /** Release a service-owned callback when the IME itself is destroyed. */
+        fun cancelPending() {
+            pendingCallback = null
+        }
+
         fun request(context: Context, onResult: (Boolean) -> Unit) {
+            if (pendingCallback != null) {
+                onResult(false)
+                return
+            }
             pendingCallback = onResult
-            context.startActivity(Intent(context, PermissionProxyActivity::class.java))
+            try {
+                context.startActivity(
+                    Intent(context, PermissionProxyActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: RuntimeException) {
+                pendingCallback = null
+                onResult(false)
+            }
         }
     }
 }

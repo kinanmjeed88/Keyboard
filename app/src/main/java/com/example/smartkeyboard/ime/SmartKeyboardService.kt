@@ -15,10 +15,12 @@ import com.example.smartkeyboard.ai.AiProvider
 import com.example.smartkeyboard.ai.AiTask
 import com.example.smartkeyboard.ai.AiTool
 import com.example.smartkeyboard.ai.TRANSLATE_LANGUAGES
+import com.example.smartkeyboard.ai.TONE_PRESETS
 import com.example.smartkeyboard.toolbar.ToolPanel
 import com.example.smartkeyboard.toolbar.ToolPanel.Action
 import com.example.smartkeyboard.data.AppSettings
 import com.example.smartkeyboard.data.SecurePrefs
+import com.example.smartkeyboard.dictionary.ArabicNormalizer
 import com.example.smartkeyboard.dictionary.LocalPredictor
 import com.example.smartkeyboard.keyboard.KeyboardAction
 import com.example.smartkeyboard.keyboard.KeyboardView
@@ -27,11 +29,13 @@ import com.example.smartkeyboard.toolbar.AiPreviewCard
 import com.example.smartkeyboard.toolbar.SuggestionToolbar
 import com.example.smartkeyboard.ui.PermissionProxyActivity
 import com.example.smartkeyboard.voice.VoiceHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
@@ -51,7 +55,10 @@ class SmartKeyboardService : InputMethodService() {
     private var tools: ToolPanel? = null
     private var clipPanel: ClipPanel? = null
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java)!! }
-    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        captureClip()
+        updateClipboardChip()
+    }
     private lateinit var prefs: SecurePrefs
     private lateinit var appSettings: AppSettings
     private lateinit var aiProvider: AiProvider
@@ -65,12 +72,26 @@ class SmartKeyboardService : InputMethodService() {
     private var emojiPicker: EmojiPickerView? = null
     private var previewCard: AiPreviewCard? = null
 
-    private var isSensitiveField = false
+    private var editorPolicy = InputHelper.Policy()
+    private var currentEditorInfo: EditorInfo? = null
+    private var inputViewActive = false
+    private var inputGeneration = 0L
     private var currentLang: String = Layouts.LANG_AR
     private var emojiVisible = false
-    private var lastLearnAt = 0L
+    private var lastLearnedWord: String? = null
     private var suggestionJob: Job? = null
     private var aiJob: Job? = null
+    private var autoProofJob: Job? = null
+    private var aiRequestId = 0L
+    private var currentAiAutomatic = false
+    private var lastSuggestions: List<String> = emptyList()
+    private var currentPrefix: String? = null
+    private var lastAutoProofKey: String? = null
+    private var autoProofSuppressed = false
+    private var pendingAutoProof: AutoProofRequest? = null
+
+    private val isSensitiveField: Boolean
+        get() = editorPolicy.sensitive
 
     /**
      * موضع التحديد/المؤشر المتتبَّع من onUpdateSelection وEditorInfo —
@@ -89,13 +110,23 @@ class SmartKeyboardService : InputMethodService() {
         val fieldText: String,
         val start: Int,
         val end: Int,
-        val hadSelection: Boolean
+        val hadSelection: Boolean,
+        val session: Long,
+        val cursor: Int? = null
     )
 
     private data class PendingUndo(
         val original: String,
         val start: Int,
-        val inserted: String
+        val inserted: String,
+        val session: Long
+    )
+
+    private data class AutoProofRequest(
+        val session: Long,
+        val start: Int,
+        val end: Int,
+        val text: String
     )
 
     private var currentTarget: AiTarget? = null
@@ -105,29 +136,53 @@ class SmartKeyboardService : InputMethodService() {
 
     private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            "h_port", "h_land" -> applyKeyboardHeight(prefs.getKeyboardHeightDp(resources.configuration.orientation), false)
+            "h_port", "h_land" -> applyKeyboardHeight(
+                prefs.getKeyboardHeightDp(resources.configuration.orientation), false
+            )
             "haptics" -> keyboard?.isHapticFeedbackEnabled = appSettings.haptics
             "show_number_row" -> keyboard?.showNumberRow = appSettings.showNumberRow
             "arabic_numerals" -> keyboard?.arabicNumerals = appSettings.arabicNumerals
             "theme_mode" -> if (keyboard != null) setInputView(onCreateInputView())
+            "learning_enabled", "suggestions_enabled" -> {
+                updateEditorPolicy(currentEditorInfo)
+                refreshSuggestions()
+            }
+            "ai_tools_enabled" -> {
+                updateAiState()
+                if (!appSettings.aiToolsEnabled) {
+                    aiJob?.cancel()
+                    autoProofJob?.cancel()
+                }
+            }
+            "clipboard_quick_action_enabled" -> updateClipboardChip()
+            "auto_proofread" -> {
+                if (!appSettings.autoProofreadEnabled) {
+                    autoProofJob?.cancel()
+                    autoProofJob = null
+                    lastAutoProofKey = null
+                }
+                updateAiState()
+            }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
         prefs = SecurePrefs(this)
-        history = ClipHistory(serviceScope, prefs)
-        history.onChange = { clipPanel?.render() }
-        clipboard.addPrimaryClipChangedListener(clipListener)
         appSettings = AppSettings(this)
-        appSettings.observe(settingsListener)
-        prefs.observeHeight(settingsListener)
         aiProvider = AiProvider(prefs)
         predictor = LocalPredictor(this)
+        history = ClipHistory(serviceScope, prefs)
+        history.onChange = { clipPanel?.render() }
+        appSettings.observe(settingsListener)
+        prefs.observeHeight(settingsListener)
+        clipboard.addPrimaryClipChangedListener(clipListener)
         voiceHelper = VoiceHelper(this, object : VoiceHelper.Listener {
             override fun onVoiceResult(text: String) {
                 closeVoice()
-                if (!isSensitiveField) currentInputConnection?.commitText(text, 1)
+                if (inputViewActive && !isSensitiveField) {
+                    commitKeyText(text, triggerAutoProof = false)
+                }
             }
 
             override fun onVoiceError(messageKey: String) {
@@ -169,10 +224,9 @@ class SmartKeyboardService : InputMethodService() {
         kv.showNumberRow = appSettings.showNumberRow
         kv.arabicNumerals = appSettings.arabicNumerals
         kv.refreshTheme(themed)
+        updateEnterKey(currentEditorInfo)
 
-        kv.onKeyOutput = { out ->
-            currentInputConnection?.commitText(out, 1)
-        }
+        kv.onKeyOutput = { out -> commitKeyText(out) }
         kv.onAction = { action -> handleKeyboardAction(action) }
         kv.onHeightDrag = ::applyKeyboardHeight
 
@@ -183,7 +237,8 @@ class SmartKeyboardService : InputMethodService() {
             showLanguages()
             true
         }
-        tb.onClipboardAction = { startAiTask(AiTask.ReplyToClipboard) }
+        tb.onClipboardAction = { pasteClipboard() }
+        tb.onClipboardAiAction = { startAiTask(AiTask.ReplyToClipboard) }
 
         card.onApply = { applyAiResult() }
         card.onUndo = { undoAiReplacement() }
@@ -192,7 +247,7 @@ class SmartKeyboardService : InputMethodService() {
         card.onRegenerate = { currentTask?.let { startAiTask(it, currentTarget) } }
 
         emoji.setOnEmojiPickedListener { item ->
-            currentInputConnection?.commitText(item.emoji, 1)
+            commitKeyText(item.emoji, triggerAutoProof = false)
         }
 
         applyKeyboardHeight(
@@ -200,10 +255,14 @@ class SmartKeyboardService : InputMethodService() {
             persist = false
         )
         setEmojiVisible(false)
+        updateEditorPolicy(currentEditorInfo)
+        updateAiState()
+        updateClipboardChip()
         return view
     }
 
     private fun copyText(text: String?) {
+        if (!inputViewActive) return
         if (isSensitiveField || text.isNullOrEmpty()) {
             toolbar?.showMessage(if (isSensitiveField) getString(R.string.error_sensitive_field) else "حدّد نصاً لنسخه.", true)
             return
@@ -233,32 +292,55 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     private fun showAiTools() {
+        if (!canUseAi(automatic = false)) {
+            toolbar?.showMessage(getString(R.string.error_sensitive_field), isError = true)
+            return
+        }
         showPanel("أدوات الذكاء الاصطناعي", 3, AiTool.entries.map { tool ->
             val icon = when (tool) {
                 AiTool.TRANSLATE -> "文"
                 AiTool.REPLY -> "↩"
+                AiTool.CLIPBOARD_REPLY -> "▤"
                 AiTool.PROOFREAD -> "✓"
+                AiTool.PARAPHRASE -> "↻"
                 AiTool.SHORTEN -> "≡"
+                AiTool.LENGTHEN -> "↔"
                 AiTool.ENRICH -> "✦"
+                AiTool.TONE -> "◐"
             }
             Action(icon, tool.title) {
-                if (tool == AiTool.TRANSLATE) showLanguages() else startAiTask(tool.toTask())
+                when (tool) {
+                    AiTool.TRANSLATE -> showLanguages()
+                    AiTool.TONE -> showTones()
+                    else -> startAiTask(tool.toTask())
+                }
             }
         })
     }
 
     private fun showLanguages() {
+        if (!canUseAi(automatic = false)) return
         showPanel("اختر لغة الترجمة", 3, TRANSLATE_LANGUAGES.map { (code, language) ->
             Action(code, language) { startAiTask(AiTask.Translate(language)) }
         })
     }
 
+    private fun showTones() {
+        if (!canUseAi(automatic = false)) return
+        showPanel("اختر النبرة", 2, TONE_PRESETS.map { (label, prompt) ->
+            Action("◐", label) { startAiTask(AiTask.ChangeTone(prompt)) }
+        })
+    }
+
     private fun bindTools(bar: SuggestionToolbar) {
         fun edit(action: Int) {
+            if (!inputViewActive) return
             if (isSensitiveField && action != android.R.id.paste) {
                 bar.showMessage(getString(R.string.error_sensitive_field), isError = true)
                 return
             }
+            autoProofSuppressed = true
+            autoProofJob?.cancel()
             if (currentInputConnection?.performContextMenuAction(action) != true) {
                 bar.showMessage("المحرّر لا يدعم هذا الإجراء", isError = true)
             }
@@ -291,6 +373,21 @@ class SmartKeyboardService : InputMethodService() {
                     appSettings.arabicNumerals = !appSettings.arabicNumerals
                 },
                 Action(state(appSettings.haptics), "اهتزاز") { appSettings.haptics = !appSettings.haptics },
+                Action(state(appSettings.learningEnabled), "التعلم المحلي") {
+                    appSettings.learningEnabled = !appSettings.learningEnabled
+                },
+                Action(state(appSettings.suggestionsEnabled), "الاقتراحات") {
+                    appSettings.suggestionsEnabled = !appSettings.suggestionsEnabled
+                },
+                Action(state(appSettings.aiToolsEnabled), "أدوات AI") {
+                    appSettings.aiToolsEnabled = !appSettings.aiToolsEnabled
+                },
+                Action(state(appSettings.clipboardQuickActionEnabled), "اللصق السريع") {
+                    appSettings.clipboardQuickActionEnabled = !appSettings.clipboardQuickActionEnabled
+                },
+                Action(state(appSettings.autoProofreadEnabled), "التدقيق التلقائي") {
+                    appSettings.autoProofreadEnabled = !appSettings.autoProofreadEnabled
+                },
                 Action("ع", "تبديل اللغة") { handleKeyboardAction(KeyboardAction.SWITCH_LANGUAGE) }
             ))
         }
@@ -303,7 +400,7 @@ class SmartKeyboardService : InputMethodService() {
             val text = ic.getSelectedText(0)?.toString()
             if (!text.isNullOrEmpty()) copyText(text)
             else if (selStart != selEnd) edit(android.R.id.copy)
-            else copyText(ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)?.text?.toString())
+            else bar.showMessage("حدّد نصاً لنسخه.", isError = true)
         }
         bar.findViewById<View>(R.id.tool_paste).apply {
             setOnClickListener { if (clipPanel == null) openClips() else closeClips() }
@@ -344,20 +441,22 @@ class SmartKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        inputViewActive = true
+        inputGeneration++
+        currentEditorInfo = info
+        lastLearnedWord = null
+        cancelAsyncWork()
+        resetAiState()
+        closeVoice()
         applyKeyboardHeight(prefs.getKeyboardHeightDp(resources.configuration.orientation), false)
-        aiJob?.cancel()
 
-        isSensitiveField = InputHelper.isSensitiveField(info)
-        predictor.setLearningEnabled(!isSensitiveField)
-
-        // اتجاه اللغة يتبع subtype الإدخال المختار في النظام (عند بدء جلسة جديدة)
+        // Follow the system subtype when a genuinely new input session starts.
         if (!restarting) {
             @Suppress("DEPRECATION")
             val subtypeLocale = (getSystemService(INPUT_METHOD_SERVICE)
-                    as? InputMethodManager)?.currentInputMethodSubtype?.locale
+                as? InputMethodManager)?.currentInputMethodSubtype?.locale
             if (subtypeLocale != null) {
-                val lang =
-                    if (subtypeLocale.startsWith("ar")) Layouts.LANG_AR else Layouts.LANG_EN
+                val lang = if (subtypeLocale.startsWith("ar")) Layouts.LANG_AR else Layouts.LANG_EN
                 if (lang != currentLang) {
                     currentLang = lang
                     keyboard?.language = lang
@@ -371,40 +470,45 @@ class SmartKeyboardService : InputMethodService() {
         setEmojiVisible(false)
         previewCard?.hideCard()
         toolbar?.clearMessage()
-
-        if (isSensitiveField) {
-            // §5/§3.5: لا اقتراحات ولا تعلم ولا قراءة حافظة في الحقول الحساسة
-            toolbar?.setSuggestions(emptyList())
-            toolbar?.setClipboardActionVisible(false)
-        } else {
-            serviceScope.launch { predictor.ensureLoaded() }
-            // §3.2: قراءة الحافظة محلياً عند ظهور لوحة المفاتيح لعرض إجراء «رد ذكي»
-            toolbar?.setClipboardActionVisible(getClipboardText().isNotBlank())
-            val before = currentInputConnection
-                ?.getTextBeforeCursor(60, 0)?.toString().orEmpty()
-            updateSuggestions(before)
+        updateEnterKey(info)
+        updateEditorPolicy(info)
+        updateAiState()
+        if (!editorPolicy.suggestionsBlocked || !editorPolicy.learningBlocked) {
+            serviceScope.launch {
+                try { predictor.ensureLoaded() } catch (_: Exception) { /* typing continues */ }
+            }
         }
+        updateClipboardChip()
+        refreshSuggestions()
     }
 
-    override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
-        super.onStartInput(info, restarting)
-        aiJob?.cancel()
-        dismissPreview()
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        // Invalidate callbacks from the previous editor even when the view stays visible.
+        inputGeneration++
+        currentEditorInfo = attribute
+        lastLearnedWord = null
+        cancelAsyncWork()
+        resetAiState()
         closeTools()
         closeClips()
         closeVoice()
-        isSensitiveField = InputHelper.isSensitiveField(info)
-        pendingUndo = null
-        currentTarget = null
-        currentTask = null
-        lastAiResult = null
-        // تتبّع موضع المؤشر الأولي من معلومات الحقل
-        if (info != null && info.initialSelStart >= 0 && info.initialSelEnd >= 0) {
-            selStart = info.initialSelStart
-            selEnd = info.initialSelEnd
+        if (attribute != null && attribute.initialSelStart >= 0 && attribute.initialSelEnd >= 0) {
+            selStart = attribute.initialSelStart
+            selEnd = attribute.initialSelEnd
         } else {
             selStart = 0
             selEnd = 0
+        }
+        updateEnterKey(attribute)
+        updateEditorPolicy(attribute)
+        if (inputViewActive) {
+            updateAiState()
+            updateClipboardChip()
+            refreshSuggestions()
+        } else {
+            toolbar?.setSuggestions(emptyList())
+            toolbar?.setClipboardActionVisible(false)
         }
     }
 
@@ -414,31 +518,51 @@ class SmartKeyboardService : InputMethodService() {
         composingStart: Int, composingEnd: Int
     ) {
         super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, composingStart, composingEnd)
-        // التتبّع دائماً وبغض النظر عن الحساسية (أساس القراءة_RANGE والتطبيق)
         selStart = newStart
         selEnd = newEnd
-        if (isSensitiveField) return
-        if (composingStart >= 0) return
+        if (!inputViewActive) return
+        if (isSensitiveField) {
+            cancelSuggestionWork()
+            toolbar?.setSuggestions(emptyList())
+            toolbar?.setClipboardActionVisible(false)
+            return
+        }
+        if (composingStart >= 0) {
+            cancelSuggestionWork()
+            autoProofJob?.cancel()
+            return
+        }
 
         val textBefore = currentInputConnection
-            ?.getTextBeforeCursor(60, 0)?.toString() ?: return
-
-        // التعلم المحلي عند التزام كلمة بفاصل (§3.5)
-        if (newEnd > oldEnd) {
+            ?.getTextBeforeCursor(InputHelper.CONTEXT_MAX, 0)?.toString() ?: return
+        // Learn only a word completed by a separator, never a password or an
+        // editor that declined personalized learning.
+        if (newEnd > oldEnd && !autoProofSuppressed &&
+            !editorPolicy.learningBlocked && appSettings.learningEnabled
+        ) {
             val lastChar = textBefore.lastOrNull()
-            if (lastChar != null &&
-                (lastChar.isWhitespace() || lastChar in ".,!?،؛؟…\n")
-            ) {
-                val words = textBefore.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-                val completed = words.lastOrNull { w -> w.any { it.isLetter() } }
-                if (completed != null && System.currentTimeMillis() - lastLearnAt > 400) {
-                    lastLearnAt = System.currentTimeMillis()
-                    val prev = words.getOrNull(words.size - 2)
-                    serviceScope.launch { predictor.learnCommitted(completed, prev) }
+            if (lastChar != null && (lastChar.isWhitespace() || lastChar in ".,!?،؛؟…\n")) {
+                val words = ArabicNormalizer.surfaceWords(textBefore)
+                val completed = words.lastOrNull()?.takeIf { candidate ->
+                    val normalized = ArabicNormalizer.normalize(candidate)
+                    normalized.length >= 2 && normalized.any { it.isLetter() }
+                }
+                if (completed != null) {
+                    val previous = words.getOrNull(words.size - 2)
+                    val signature = previous.orEmpty() + "\u0000" + completed
+                    // Suppress duplicate selection callbacks, not rapid real words.
+                    if (signature != lastLearnedWord) {
+                        lastLearnedWord = signature
+                        serviceScope.launch {
+                            try { predictor.learnCommitted(completed, previous) } catch (_: Exception) { /* typing continues */ }
+                        }
+                    }
                 }
             }
         }
         updateSuggestions(textBefore)
+        if (newEnd > oldEnd && !autoProofSuppressed) scheduleAutoProof(textBefore)
+        else if (newEnd <= oldEnd) autoProofJob?.cancel()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -448,25 +572,50 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        aiJob?.cancel()
-        dismissPreview()
+        inputViewActive = false
+        inputGeneration++
+        cancelAsyncWork()
+        resetAiState()
         closeTools()
         closeClips()
         closeVoice()
+        toolbar?.setSuggestions(emptyList())
+        toolbar?.setClipboardActionVisible(false)
         super.onFinishInputView(finishingInput)
     }
 
+    override fun onFinishInput() {
+        inputViewActive = false
+        inputGeneration++
+        currentEditorInfo = null
+        editorPolicy = InputHelper.Policy()
+        cancelAsyncWork()
+        resetAiState()
+        toolbar?.setSuggestions(emptyList())
+        toolbar?.setClipboardActionVisible(false)
+        super.onFinishInput()
+    }
+
     override fun onWindowHidden() {
+        inputViewActive = false
+        inputGeneration++
+        cancelAsyncWork()
+        resetAiState()
         closeTools()
         closeClips()
-        super.onWindowHidden()
         closeVoice()
+        toolbar?.setSuggestions(emptyList())
+        toolbar?.setClipboardActionVisible(false)
+        super.onWindowHidden()
     }
 
     override fun onDestroy() {
+        inputGeneration++
+        cancelAsyncWork()
         appSettings.stopObserving(settingsListener)
         prefs.stopObservingHeight(settingsListener)
         clipboard.removePrimaryClipChangedListener(clipListener)
+        PermissionProxyActivity.cancelPending()
         serviceScope.cancel()
         closeVoice()
         super.onDestroy()
@@ -474,36 +623,256 @@ class SmartKeyboardService : InputMethodService() {
 
     // ————————————————— الاقتراحات —————————————————
 
-    private fun updateSuggestions(textBefore: String) {
-        val start = InputHelper.wordStartBefore(textBefore)
-        val currentWord = textBefore.substring(start)
-        val prevWord = textBefore.substring(0, start)
-            .trim().split(Regex("\\s+")).lastOrNull { it.isNotBlank() }
+    private fun updateEditorPolicy(info: EditorInfo?) {
+        val policy = InputHelper.policy(info)
+        editorPolicy = policy
+        predictor.setLearningEnabled(appSettings.learningEnabled && !policy.learningBlocked)
+        predictor.setSuggestionsEnabled(appSettings.suggestionsEnabled && !policy.suggestionsBlocked)
+        if (policy.suggestionsBlocked) {
+            cancelSuggestionWork()
+            toolbar?.setSuggestions(emptyList())
+        }
+        if (policy.clipboardBlocked) {
+            toolbar?.setClipboardActionVisible(false)
+            if (clipPanel != null) closeClips()
+        }
+        if (policy.automaticAiBlocked) {
+            autoProofJob?.cancel()
+            autoProofJob = null
+            pendingAutoProof = null
+        }
+        if (policy.manualAiBlocked) {
+            aiRequestId++
+            aiJob?.cancel()
+            aiJob = null
+            currentTarget = null
+            currentTask = null
+            currentAiAutomatic = false
+            lastAiResult = null
+            previewCard?.hideCard()
+        }
+        updateAiState()
+    }
 
-        suggestionJob?.cancel()
-        suggestionJob = serviceScope.launch {
-            val items = if (currentWord.isNotEmpty()) {
-                predictor.suggestForPrefix(currentWord, MAX_SUGGESTIONS)
-            } else if (prevWord != null) {
-                predictor.suggestNextWord(prevWord, MAX_SUGGESTIONS - 1)
-            } else {
-                emptyList()
-            }
-            toolbar?.setSuggestions(items)
+    private fun updateEnterKey(info: EditorInfo?) {
+        keyboard?.enterLabel = EditorActionPolicy.resolve(info).label
+    }
+
+    private fun canUseAi(automatic: Boolean): Boolean {
+        if (!inputViewActive || !appSettings.aiToolsEnabled) return false
+        return if (automatic) {
+            appSettings.autoProofreadEnabled && !editorPolicy.automaticAiBlocked
+        } else {
+            !editorPolicy.manualAiBlocked
         }
     }
 
-    /** إدراج اقتراح: استبدال الكلمة الحالية ثم مسافة (§3.5) */
+    private fun updateAiState() {
+        val enabled = canUseAi(automatic = false)
+        toolbar?.setAiToolsEnabled(enabled)
+        toolbar?.findViewById<View>(R.id.tool_proof)?.isEnabled = enabled
+    }
+
+    private fun isCurrentGeneration(generation: Long): Boolean =
+        inputViewActive && generation == inputGeneration
+
+    private fun cancelSuggestionWork() {
+        suggestionJob?.cancel()
+        suggestionJob = null
+        lastSuggestions = emptyList()
+        currentPrefix = null
+        toolbar?.setSuggestions(emptyList())
+    }
+
+    private fun cancelAsyncWork() {
+        aiRequestId++
+        cancelSuggestionWork()
+        aiJob?.cancel()
+        aiJob = null
+        autoProofJob?.cancel()
+        autoProofJob = null
+        pendingAutoProof = null
+    }
+
+    private fun resetAiState() {
+        currentTarget = null
+        currentTask = null
+        currentAiAutomatic = false
+        pendingUndo = null
+        lastAiResult = null
+        pendingAutoProof = null
+        autoProofSuppressed = false
+        lastAutoProofKey = null
+        previewCard?.hideCard()
+        toolbar?.clearMessage()
+    }
+
+    private fun refreshSuggestions() {
+        if (!inputViewActive || isSensitiveField || editorPolicy.suggestionsBlocked ||
+            !appSettings.suggestionsEnabled
+        ) {
+            cancelSuggestionWork()
+            toolbar?.setSuggestions(emptyList())
+            return
+        }
+        val before = currentInputConnection
+            ?.getTextBeforeCursor(InputHelper.CONTEXT_MAX, 0)?.toString()
+        if (before == null) {
+            cancelSuggestionWork()
+            toolbar?.setSuggestions(emptyList())
+            return
+        }
+        updateSuggestions(before)
+    }
+
+    private fun updateSuggestions(textBefore: String) {
+        if (!inputViewActive || isSensitiveField || editorPolicy.suggestionsBlocked ||
+            !appSettings.suggestionsEnabled
+        ) {
+            cancelSuggestionWork()
+            toolbar?.setSuggestions(emptyList())
+            return
+        }
+        val generation = inputGeneration
+        val start = InputHelper.wordStartBefore(textBefore)
+        val currentWord = textBefore.substring(start)
+        val previousWord = textBefore.substring(0, start).trim()
+            .split(Regex("\\s+")).lastOrNull { it.isNotBlank() }
+        currentPrefix = currentWord
+        lastSuggestions = emptyList()
+        toolbar?.setSuggestions(emptyList())
+        suggestionJob?.cancel()
+        suggestionJob = serviceScope.launch {
+            try {
+                val items = if (currentWord.isNotEmpty()) {
+                    predictor.suggestForPrefix(currentWord, MAX_SUGGESTIONS)
+                } else if (previousWord != null) {
+                    predictor.suggestNextWord(previousWord, MAX_SUGGESTIONS)
+                } else {
+                    emptyList()
+                }
+                if (!isCurrentGeneration(generation) || editorPolicy.suggestionsBlocked) return@launch
+                val latest = currentInputConnection
+                    ?.getTextBeforeCursor(InputHelper.CONTEXT_MAX, 0)?.toString() ?: return@launch
+                val latestStart = InputHelper.wordStartBefore(latest)
+                if (latest.substring(latestStart) != currentWord) return@launch
+                lastSuggestions = items
+                toolbar?.setSuggestions(items)
+            } catch (_: CancellationException) {
+                // Cancellation is expected when the session or prefix changes.
+            } catch (_: Exception) {
+                // A dictionary failure must not crash typing or expose field text.
+                if (isCurrentGeneration(generation)) {
+                    lastSuggestions = emptyList()
+                    toolbar?.setSuggestions(emptyList())
+                }
+            }
+        }
+    }
+
+    /** Insert a suggestion only if its prefix is still the editor's live prefix. */
     private fun commitSuggestion(suggestion: String) {
+        if (!inputViewActive || isSensitiveField || editorPolicy.suggestionsBlocked ||
+            suggestion.isBlank()
+        ) return
         val ic = currentInputConnection ?: return
-        val before = ic.getTextBeforeCursor(200, 0)?.toString() ?: return
+        val before = ic.getTextBeforeCursor(InputHelper.CONTEXT_MAX, 0)?.toString() ?: return
         val start = InputHelper.wordStartBefore(before)
+        val prefix = before.substring(start)
+        if (prefix != currentPrefix) {
+            refreshSuggestions()
+            return
+        }
+        val previous = before.substring(0, start).trim()
+            .split(Regex("\\s+")).lastOrNull { it.isNotBlank() }
+        autoProofSuppressed = true
+        autoProofJob?.cancel()
         ic.beginBatchEdit()
         try {
-            ic.deleteSurroundingText(before.length - start, 0)
-            ic.commitText(suggestion + " ", 1)
+            if (prefix.isNotEmpty()) ic.deleteSurroundingText(prefix.length, 0)
+            ic.commitText("$suggestion ", 1)
         } finally {
             ic.endBatchEdit()
+        }
+        keyboard?.onCharacterCommitted()
+        lastSuggestions = emptyList()
+        currentPrefix = null
+        toolbar?.setSuggestions(emptyList())
+        if (!editorPolicy.learningBlocked && appSettings.learningEnabled) {
+            serviceScope.launch {
+                try { predictor.learnCommitted(suggestion, previous) } catch (_: Exception) { /* typing continues */ }
+            }
+        }
+        refreshSuggestions()
+    }
+
+    /** Ordinary typing remains available in sensitive editors; analysis does not. */
+    private fun commitKeyText(text: String, triggerAutoProof: Boolean = true) {
+        if (!inputViewActive || text.isEmpty()) return
+        autoProofSuppressed = !triggerAutoProof
+        val ic = currentInputConnection ?: return
+        ic.commitText(text, 1)
+        keyboard?.onCharacterCommitted()
+        refreshSuggestions()
+    }
+
+    private fun pasteClipboard() {
+        if (!inputViewActive || editorPolicy.clipboardBlocked) return
+        val text = getClipboardText()
+        if (text.isBlank()) return
+        commitKeyText(text, triggerAutoProof = false)
+        updateClipboardChip()
+    }
+
+    private fun updateClipboardChip() {
+        val tb = toolbar ?: return
+        val text = if (inputViewActive && !editorPolicy.clipboardBlocked &&
+            appSettings.clipboardQuickActionEnabled
+        ) getClipboardText() else ""
+        tb.setClipboardActionVisible(text.isNotBlank(), text)
+    }
+
+    private fun scheduleAutoProof(textBefore: String) {
+        if (!canUseAi(automatic = true) || autoProofSuppressed ||
+            !AutoProofPolicy.shouldSchedule(textBefore)
+        ) {
+            autoProofJob?.cancel()
+            return
+        }
+        val sentence = AutoProofPolicy.currentSentence(textBefore) ?: return
+        val cursor = selEnd
+        val start = cursor - textBefore.length + sentence.start
+        val end = start + sentence.text.length
+        if (cursor < 0 || start < 0 || end != cursor) return
+        val request = AutoProofRequest(inputGeneration, start, end, sentence.text)
+        val key = "$inputGeneration:$start:${sentence.text}"
+        if (lastAutoProofKey == key) return
+        lastAutoProofKey = key
+        pendingAutoProof = request
+        autoProofJob?.cancel()
+        autoProofJob = serviceScope.launch {
+            delay(AUTO_PROOF_DELAY_MS)
+            if (pendingAutoProof != request ||
+                !isCurrentGeneration(request.session) || !canUseAi(automatic = true)
+            ) return@launch
+            val ic = currentInputConnection ?: return@launch
+            val latest = ic.getTextBeforeCursor(InputHelper.CONTEXT_MAX, 0)?.toString() ?: return@launch
+            val current = AutoProofPolicy.currentSentence(latest) ?: return@launch
+            val currentStart = selEnd - latest.length + current.start
+            if (selStart != selEnd || selEnd != request.end || currentStart != request.start ||
+                current.text != request.text
+            ) return@launch
+            if (readFieldRange(request.start, request.end) != request.text) return@launch
+            val target = AiTarget(
+                aiInput = request.text,
+                fieldText = request.text,
+                start = request.start,
+                end = request.end,
+                hadSelection = false,
+                session = request.session,
+                cursor = request.end
+            )
+            startAiTask(AiTask.Proofread, target, automatic = true)
         }
     }
 
@@ -514,41 +883,58 @@ class SmartKeyboardService : InputMethodService() {
             KeyboardAction.BACKSPACE -> doBackspace()
             KeyboardAction.ENTER -> doEnter()
             KeyboardAction.SHIFT -> keyboard?.toggleShift()
-            KeyboardAction.SWITCH_LANGUAGE -> {
-                currentLang =
-                    if (currentLang == Layouts.LANG_AR) Layouts.LANG_EN else Layouts.LANG_AR
-                keyboard?.language = currentLang
-                if (isSensitiveField) toolbar?.setClipboardActionVisible(false)
-                else toolbar?.setClipboardActionVisible(getClipboardText().isNotBlank())
-            }
+            KeyboardAction.SWITCH_LANGUAGE -> toggleLanguage()
             KeyboardAction.SWITCH_PAGE -> keyboard?.togglePage()
             KeyboardAction.EMOJI -> setEmojiVisible(!emojiVisible)
             KeyboardAction.MIC -> startVoiceInput()
         }
     }
 
+    private fun toggleLanguage() {
+        currentLang = if (currentLang == Layouts.LANG_AR) Layouts.LANG_EN else Layouts.LANG_AR
+        keyboard?.language = currentLang
+        refreshSuggestions()
+        updateClipboardChip()
+    }
+
     private fun doBackspace() {
+        if (!inputViewActive) return
         val ic = currentInputConnection ?: return
-        if (selStart != selEnd) {
-            // يوجد تحديد: مسح التحديد
-            ic.commitText("", 1)
-            return
+        autoProofSuppressed = true
+        autoProofJob?.cancel()
+        lastAutoProofKey = null
+        val hasSelection = if (isSensitiveField) {
+            selStart != selEnd
+        } else {
+            selStart != selEnd || !ic.getSelectedText(0).isNullOrEmpty()
         }
-        val before = ic.getTextBeforeCursor(2, 0)?.toString()
-        if (before.isNullOrEmpty()) return
-        val deleteLen = if (before.length >= 2 &&
-            Character.isSurrogatePair(before[before.length - 2], before[before.length - 1])
-        ) 2 else 1
-        ic.deleteSurroundingText(deleteLen, 0)
+        if (hasSelection) {
+            ic.commitText("", 1)
+        } else if (isSensitiveField) {
+            // Do not read a password merely to calculate a grapheme boundary.
+            ic.deleteSurroundingText(1, 0)
+        } else {
+            val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+            val length = BackspacePolicy.deletionLength(before)
+            if (length > 0) ic.deleteSurroundingText(length, 0)
+        }
+        cancelSuggestionWork()
+        toolbar?.setSuggestions(emptyList())
+        refreshSuggestions()
     }
 
     private fun doEnter() {
+        if (!inputViewActive) return
         val ic = currentInputConnection ?: return
-        val action = (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
-        if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
-            ic.performEditorAction(action)
+        val resolution = EditorActionPolicy.resolve(currentEditorInfo)
+        val action = resolution.editorAction
+        if (action == null) {
+            commitKeyText("\n", triggerAutoProof = false)
         } else {
-            ic.commitText("\n", 1)
+            autoProofSuppressed = true
+            autoProofJob?.cancel()
+            ic.performEditorAction(action)
+            refreshSuggestions()
         }
     }
 
@@ -586,6 +972,7 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     private fun startVoiceInput() {
+        if (!inputViewActive) return
         closeTools()
         if (voicePanel != null) { closeVoice(); return }
         if (isSensitiveField) {
@@ -593,25 +980,14 @@ class SmartKeyboardService : InputMethodService() {
             return
         }
         closeClips()
-        // Use the native Google voice IME when installed and enabled by the user.
-        val manager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-        val google = manager.enabledInputMethodList.firstOrNull { ime ->
-            ime.packageName in setOf("com.google.android.googlequicksearchbox", "com.google.android.tts") &&
-                (0 until ime.subtypeCount).any { ime.getSubtypeAt(it).mode == "voice" }
-        }
-        if (google != null && android.os.Build.VERSION.SDK_INT >= 28) {
-            try {
-                switchInputMethod(google.id)
-                return
-            } catch (_: SecurityException) {
-                // The system may have disabled the IME since enumeration.
-            }
-        }
         val granted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         if (!granted) {
             // نشاط وسيط لطلب الإذن (§3.11) — الخدمات لا تملك startActivityForResult
-            PermissionProxyActivity.request(this) { ok ->
+            val generation = inputGeneration
+            PermissionProxyActivity.request(this) request@{ ok ->
+                // A permission result belongs only to the editor that requested it.
+                if (generation != inputGeneration || !inputViewActive) return@request
                 if (ok) startVoiceInput()
                 else toolbar?.showMessage(getString(R.string.error_mic_denied), isError = true)
             }
@@ -629,20 +1005,24 @@ class SmartKeyboardService : InputMethodService() {
     // ————————————————— الحافظة (§3.2 / §5) —————————————————
 
     private fun clipboardTexts(): List<String> {
-        if (isSensitiveField) return emptyList()
+        if (!inputViewActive || editorPolicy.clipboardBlocked) return emptyList()
         return try {
             val clip = clipboard.primaryClip ?: return emptyList()
             if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) {
                 return emptyList()
             }
-            (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).text?.toString() }
-        } catch (_: SecurityException) {
+            (0 until clip.itemCount)
+                .mapNotNull { clip.getItemAt(it).text?.toString() }
+                .filter { it.isNotEmpty() }
+        } catch (_: RuntimeException) {
+            // Some providers can revoke clipboard access between the check and read.
             emptyList()
         }
     }
 
     private fun captureClip() {
-        if (prefs.historyEnabled && !isSensitiveField) clipboardTexts().forEach(history::add)
+        if (!inputViewActive || editorPolicy.clipboardBlocked || !prefs.historyEnabled) return
+        clipboardTexts().forEach(history::add)
     }
 
     private fun getClipboardText() = clipboardTexts().joinToString("\n")
@@ -653,7 +1033,7 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     private fun openClips(search: String = "") {
-        if (isSensitiveField) {
+        if (!inputViewActive || editorPolicy.clipboardBlocked) {
             toolbar?.showMessage(getString(R.string.error_sensitive_field), isError = true)
             return
         }
@@ -661,7 +1041,9 @@ class SmartKeyboardService : InputMethodService() {
         setEmojiVisible(false)
         captureClip()
         val panel = ClipPanel(container.context, history, prefs, ::captureClip, { text ->
-            if (!isSensitiveField) currentInputConnection?.commitText(text, 1)
+            if (inputViewActive && !editorPolicy.clipboardBlocked) {
+                commitKeyText(text, triggerAutoProof = false)
+            }
             closeClips()
         }, ::closeClips)
         panel.query = search
@@ -671,114 +1053,160 @@ class SmartKeyboardService : InputMethodService() {
 
     // ————————————————— مهام الذكاء الاصطناعي (§3.1–3.4) —————————————————
 
-    private fun startAiTask(task: AiTask, previous: AiTarget? = null) {
+    private fun startAiTask(
+        task: AiTask,
+        previous: AiTarget? = null,
+        automatic: Boolean = false
+    ) {
         setEmojiVisible(false)
-        if (isSensitiveField) {
-            toolbar?.showMessage(getString(R.string.error_sensitive_field), isError = true)
+        if (!canUseAi(automatic)) {
+            val message = when {
+                isSensitiveField -> getString(R.string.error_sensitive_field)
+                !appSettings.aiToolsEnabled -> "أدوات الذكاء الاصطناعي متوقفة من الإعدادات."
+                automatic -> "التدقيق التلقائي غير مسموح في هذا الحقل."
+                else -> "لا يمكن استخدام AI في هذا الحقل."
+            }
+            toolbar?.showMessage(message, isError = true)
             return
         }
+        if (!automatic) {
+            autoProofJob?.cancel()
+            pendingAutoProof = null
+        }
+        val session = inputGeneration
+        if (previous != null && previous.session != session) return
 
-        val target: AiTarget = previous ?: if (task is AiTask.ReplyToClipboard &&
-            selStart == selEnd && currentInputConnection?.getSelectedText(0).isNullOrEmpty()) {
+        val target: AiTarget = previous ?: if (task is AiTask.ReplyToClipboard) {
+            // Clipboard reply is always clipboard-based. Never silently turn it
+            // into an editor-selection replacement when a selection exists.
+            if (selStart != selEnd || !currentInputConnection?.getSelectedText(0).isNullOrEmpty()) {
+                toolbar?.showMessage("أزل التحديد أو استخدم «رد على النص» بدل رد الحافظة.", true)
+                return
+            }
             val clip = getClipboardText()
             if (clip.isBlank()) {
                 toolbar?.showMessage(getString(R.string.error_no_clipboard), isError = true)
                 return
             }
-            AiTarget(aiInput = clip, fieldText = clip, start = -1, end = -1, hadSelection = false)
+            AiTarget(clip, clip, -1, -1, hadSelection = false, session = session)
         } else {
             captureTarget() ?: run {
-                toolbar?.showMessage("لا يوجد نص للمعالجة.", isError = true)
+                toolbar?.showMessage("لا يوجد نص صالح للمعالجة.", isError = true)
                 return
             }
         }
-
+        if (target.session != session) return
         if (target.aiInput.length > AiProvider.MAX_INPUT_CHARS) {
             toolbar?.showMessage("حدّد نصاً أقصر من ٦٠٠٠ حرف لتجنب اقتطاعه.", true)
             return
         }
+
+        val requestId = ++aiRequestId
         currentTarget = target
         currentTask = task
-        pendingUndo = null
+        currentAiAutomatic = automatic
+        if (previous == null) pendingUndo = null
         lastAiResult = null
         previewCard?.hideCard()
         toolbar?.showMessage(getString(R.string.generating), autoHideMs = 0)
 
         aiJob?.cancel()
         aiJob = serviceScope.launch {
-            aiProvider.run(task, target.aiInput).fold(
-                onSuccess = { result ->
-                    lastAiResult = result
-                    toolbar?.clearMessage()
-                    previewCard?.showReady(target.fieldText, result)
-                },
-                onFailure = { err ->
+            try {
+                val result = aiProvider.run(task, target.aiInput)
+                if (!isCurrentGeneration(session) || requestId != aiRequestId ||
+                    !canUseAi(automatic)
+                ) return@launch
+                result.onSuccess { text ->
+                    if (text.isBlank()) {
+                        toolbar?.showMessage("لم يُرجع الخادم نصاً صالحاً.", isError = true)
+                    } else {
+                        lastAiResult = text
+                        toolbar?.clearMessage()
+                        previewCard?.showReady(target.fieldText, text)
+                    }
+                }.onFailure { error ->
                     toolbar?.showMessage(
-                        err.message ?: "حدث خطأ غير متوقع",
-                        isError = true
+                        error.message ?: "حدث خطأ غير متوقع", isError = true
                     )
                 }
-            )
+            } catch (_: CancellationException) {
+                // A newer request, a new editor, or closing the IME cancelled it.
+            }
         }
     }
 
-    /** جمع النص المستهدف مع حفظ حدود النطاق (§3.1 + §9) */
+    /** Collect editor text and prove its absolute range before sending it. */
     private fun captureTarget(): AiTarget? {
+        if (!inputViewActive || editorPolicy.manualAiBlocked) return null
         val ic = currentInputConnection ?: return null
+        val session = inputGeneration
         val selected = ic.getSelectedText(0)?.toString()
         if (!selected.isNullOrEmpty() || selStart != selEnd) {
             if (selected.isNullOrBlank()) return null
-            if (min(selStart, selEnd) < 0 || max(selStart, selEnd) - min(selStart, selEnd) != selected.length) {
-                val snapshot = ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0) ?: return null
-                if (snapshot.startOffset < 0 || min(snapshot.selectionStart, snapshot.selectionEnd) < 0 ||
-                    kotlin.math.abs(snapshot.selectionEnd - snapshot.selectionStart) != selected.length) return null
+            if (min(selStart, selEnd) < 0 ||
+                max(selStart, selEnd) - min(selStart, selEnd) != selected.length
+            ) {
+                val snapshot = ic.getExtractedText(
+                    android.view.inputmethod.ExtractedTextRequest(), 0
+                ) ?: return null
+                if (snapshot.startOffset < 0 ||
+                    min(snapshot.selectionStart, snapshot.selectionEnd) < 0 ||
+                    kotlin.math.abs(snapshot.selectionEnd - snapshot.selectionStart) != selected.length
+                ) return null
                 selStart = snapshot.startOffset + snapshot.selectionStart
                 selEnd = snapshot.startOffset + snapshot.selectionEnd
             }
-            return AiTarget(
-                aiInput = selected,
-                fieldText = selected,
-                start = min(selStart, selEnd),
-                end = max(selStart, selEnd),
-                hadSelection = true
-            )
+            val start = min(selStart, selEnd)
+            val end = max(selStart, selEnd)
+            if (readFieldRange(start, end) != selected) return null
+            return AiTarget(selected, selected, start, end, hadSelection = true, session = session)
         }
 
         val before = ic.getTextBeforeCursor(InputHelper.CONTEXT_MAX, 0)?.toString().orEmpty()
         val after = ic.getTextAfterCursor(InputHelper.CONTEXT_MAX, 0)?.toString().orEmpty()
         if (before.isBlank() && after.isBlank()) return null
-
-        val cursor = selEnd.coerceAtLeast(0)
-        val start = (cursor - before.length).coerceAtLeast(0)
+        val cursor = selEnd
+        if (cursor < 0) return null
+        val start = cursor - before.length
         val end = cursor + after.length
-
-        val aiInput = before + after
-
+        if (start < 0 || end < start) return null
+        val fieldText = before + after
+        // If selection tracking or editor offsets are stale, fail closed rather
+        // than sending or replacing a different range.
+        if (readFieldRange(start, end) != fieldText) return null
         return AiTarget(
-            aiInput = aiInput,
-            fieldText = before + after,
-            start = start,
-            end = end,
-            hadSelection = false
+            fieldText, fieldText, start, end, hadSelection = false,
+            session = session, cursor = cursor
         )
     }
 
-    /**
-     * قراءة نطاق مطلق من الحقل عبر نص ما قبل/بعد المؤشر المتتبَّع
-     * (بديل getText المفقود من واجهة InputConnection) — يعيد null عند تعذّر القراءة.
-     */
+    /** Read an absolute range through the selection-relative InputConnection API. */
     private fun readFieldRange(start: Int, end: Int): String? {
         val ic = currentInputConnection ?: return null
-        return EditorRange.read(start, end, selStart, selEnd, ic.getSelectedText(0)?.toString(),
-            { ic.getTextBeforeCursor(it, 0)?.toString() },
-            { ic.getTextAfterCursor(it, 0)?.toString() })
+        return try {
+            EditorRange.read(
+                start, end, selStart, selEnd, ic.getSelectedText(0)?.toString(),
+                { ic.getTextBeforeCursor(it, 0)?.toString() },
+                { ic.getTextAfterCursor(it, 0)?.toString() }
+            )
+        } catch (_: RuntimeException) {
+            null
+        }
     }
 
-    /** تطبيق النتيجة مع حفظ نطاق التراجع (§3.1 / §9) */
+    /** Apply only to the verified original range and retain a reliable undo. */
     private fun applyAiResult() {
         val target = currentTarget ?: return
-        val newText = lastAiResult ?: return
+        val newText = lastAiResult?.takeIf { it.isNotBlank() } ?: return
+        if (!isCurrentGeneration(target.session) || !appSettings.aiToolsEnabled ||
+            (currentAiAutomatic && !canUseAi(automatic = true)) ||
+            (!currentAiAutomatic && !canUseAi(automatic = false))
+        ) return
         val ic = currentInputConnection ?: return
+        val previousUndo = pendingUndo
+        autoProofSuppressed = true
+        autoProofJob?.cancel()
 
         ic.beginBatchEdit()
         try {
@@ -786,12 +1214,21 @@ class SmartKeyboardService : InputMethodService() {
                 val selected = ic.getSelectedText(0)?.toString()
                 val liveSelection = target.hadSelection && selected == target.fieldText &&
                     min(selStart, selEnd) == target.start && max(selStart, selEnd) == target.end
-                if (target.hadSelection && !liveSelection ||
-                    !target.hadSelection && readFieldRange(target.start, target.end) != target.fieldText) {
-                    toolbar?.showMessage("تغيّر النص أو التحديد. أعد تحديد النص الأصلي أو انسخ النتيجة.", true)
+                val selectionChanged = !target.hadSelection &&
+                    (selStart != selEnd || !selected.isNullOrEmpty())
+                val cursorChanged = !target.hadSelection && target.cursor != null &&
+                    (selStart != target.cursor || selEnd != target.cursor)
+                if (target.hadSelection && !liveSelection || selectionChanged || cursorChanged ||
+                    !target.hadSelection && readFieldRange(target.start, target.end) != target.fieldText
+                ) {
+                    toolbar?.showMessage(
+                        "تغيّر النص أو التحديد. أعد تحديد النص الأصلي أو انسخ النتيجة.", true
+                    )
                     return
                 }
-                if ((!liveSelection && !ic.setSelection(target.start, target.end)) || !ic.commitText(newText, 1)) {
+                if ((!liveSelection && !ic.setSelection(target.start, target.end)) ||
+                    !ic.commitText(newText, 1)
+                ) {
                     toolbar?.showMessage("رفض المحرّر الاستبدال. يمكنك نسخ النتيجة.", true)
                     return
                 }
@@ -799,54 +1236,67 @@ class SmartKeyboardService : InputMethodService() {
                 ic.setSelection(newCursor, newCursor)
                 selStart = newCursor
                 selEnd = newCursor
-                pendingUndo = PendingUndo(
-                    original = target.fieldText,
-                    start = target.start,
-                    inserted = newText
-                )
+                val original = if (previousUndo != null &&
+                    previousUndo.session == target.session &&
+                    previousUndo.start == target.start &&
+                    previousUndo.inserted == target.fieldText
+                ) previousUndo.original else target.fieldText
+                pendingUndo = PendingUndo(original, target.start, newText, target.session)
             } else {
-                // رد الحافظة: إدراج عند المؤشر دون استبدال
-                val cursor = selEnd.coerceAtLeast(0)
-                if (selStart != selEnd || !ic.getSelectedText(0).isNullOrEmpty() || !ic.commitText(newText, 1)) {
+                // Clipboard reply inserts at a collapsed cursor, never over a selection.
+                val cursor = selEnd
+                if (cursor < 0 || selStart != selEnd ||
+                    !ic.getSelectedText(0).isNullOrEmpty() || !ic.commitText(newText, 1)
+                ) {
                     toolbar?.showMessage("ضع المؤشر في موضع الإدراج ثم أعد المحاولة.", true)
                     return
                 }
                 selStart = cursor + newText.length
                 selEnd = selStart
-                pendingUndo = PendingUndo(original = "", start = cursor, inserted = newText)
+                pendingUndo = PendingUndo("", cursor, newText, target.session)
             }
         } finally {
             ic.endBatchEdit()
         }
 
-        // Regenerate from the same original input, but replace the last inserted result.
+        // Regenerate uses the same AI input but replaces the last inserted result.
         pendingUndo?.let { undo ->
-            currentTarget = target.copy(fieldText = newText, start = undo.start,
-                end = undo.start + newText.length, hadSelection = false)
+            currentTarget = target.copy(
+                fieldText = newText,
+                start = undo.start,
+                end = undo.start + newText.length,
+                hadSelection = false,
+                cursor = undo.start + newText.length
+            )
         }
         previewCard?.showApplied(target.fieldText, newText)
         toolbar?.clearMessage()
+        refreshSuggestions()
     }
 
-    /** التراجع: يُعيد النص الأصلي فقط إذا كان ما استبدلناه ما زال موجوداً (§9) */
+    /** Restore the original only while the inserted range is still intact. */
     private fun undoAiReplacement() {
         val undo = pendingUndo ?: run {
             previewCard?.hideCard()
             return
         }
+        if (!isCurrentGeneration(undo.session)) return
         val ic = currentInputConnection ?: return
-        val insertedLen = undo.inserted.length
-
+        val insertedLength = undo.inserted.length
+        autoProofSuppressed = true
+        autoProofJob?.cancel()
         ic.beginBatchEdit()
         try {
-            val current = if (insertedLen > 0) {
-                readFieldRange(undo.start, undo.start + insertedLen)
+            val current = if (insertedLength > 0) {
+                readFieldRange(undo.start, undo.start + insertedLength)
             } else ""
             if (current != undo.inserted) {
                 toolbar?.showMessage("تعذر التراجع: تغيّر النص بعد التطبيق.", isError = true)
                 return
             }
-            if (!ic.setSelection(undo.start, undo.start + insertedLen) || !ic.commitText(undo.original, 1)) {
+            if (!ic.setSelection(undo.start, undo.start + insertedLength) ||
+                !ic.commitText(undo.original, 1)
+            ) {
                 toolbar?.showMessage("رفض المحرّر التراجع.", true)
                 return
             }
@@ -858,19 +1308,28 @@ class SmartKeyboardService : InputMethodService() {
             ic.endBatchEdit()
         }
         pendingUndo = null
+        currentTarget = null
+        currentTask = null
+        lastAiResult = null
         previewCard?.hideCard()
         toolbar?.clearMessage()
+        refreshSuggestions()
     }
 
     private fun dismissPreview() {
+        aiRequestId++
+        aiJob?.cancel()
+        aiJob = null
         previewCard?.hideCard()
         currentTarget = null
         currentTask = null
+        currentAiAutomatic = false
         lastAiResult = null
         toolbar?.clearMessage()
     }
 
     companion object {
-        private const val MAX_SUGGESTIONS = 4
+        private const val MAX_SUGGESTIONS = SuggestionToolbar.MAX_SUGGESTIONS
+        private const val AUTO_PROOF_DELAY_MS = 1200L
     }
 }
