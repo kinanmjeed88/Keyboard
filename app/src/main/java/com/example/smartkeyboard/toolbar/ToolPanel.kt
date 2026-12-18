@@ -196,9 +196,8 @@ internal class ToolPanel(
                     val cell = LinearLayout(context).apply {
                         orientation = VERTICAL
                         gravity = Gravity.CENTER
-                        minimumHeight = dp(72)
-                        setPadding(dp(4), dp(5), dp(4), dp(5))
-                        setBackgroundResource(R.drawable.bg_tool_card)
+                        minimumHeight = dp(64)
+                        setPadding(dp(3), dp(3), dp(3), dp(3))
                         isClickable = true
                         isFocusable = true
                         val stateDescription = action.selected?.let {
@@ -208,15 +207,15 @@ internal class ToolPanel(
                             .joinToString("، ")
                         applyRipple(this)
                         setOnClickListener { action.run() }
-                        addView(icon(action, 32))
+                        addView(icon(action, 36))
                         addView(text(
                             if (action.selected == true) "${action.label}  ✓" else action.label,
-                            12f
+                            10f
                         ).apply {
                             gravity = Gravity.CENTER
                             maxLines = 2
                             ellipsize = android.text.TextUtils.TruncateAt.END
-                            setPadding(0, dp(3), 0, 0)
+                            setPadding(0, dp(2), 0, 0)
                         })
                     }
                     row.addView(cell, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {

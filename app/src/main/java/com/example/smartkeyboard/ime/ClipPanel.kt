@@ -83,11 +83,11 @@ internal class ClipPanel(
         addView(TextView(context).apply {
             this.text = text
             gravity = Gravity.CENTER
-            textSize = 13f
+            textSize = 10f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(context.getColor(if (prominent) R.color.kb_accent else R.color.kb_key_special_label))
-            setPadding(pad, pad / 2, pad, pad / 2)
-            minHeight = pad * 4
+            setPadding(pad / 8, pad / 3, pad / 8, pad / 3)
+            minHeight = pad * 3
             isClickable = true
             isFocusable = true
             setOnClickListener { click() }
@@ -146,41 +146,63 @@ internal class ClipPanel(
             .show()
     }
 
+    private fun clipboardCard(entry: ClipHistory.Entry, pinned: Boolean): LinearLayout =
+        LinearLayout(context).apply {
+            orientation = VERTICAL
+            setBackgroundResource(R.drawable.bg_clipboard_item)
+            isClickable = true
+            isFocusable = true
+            contentDescription = entry.text
+            setOnClickListener { paste(entry.text) }
+            setOnLongClickListener { editEntry(entry); true }
+            addView(TextView(context).apply {
+                text = entry.text
+                maxLines = 3
+                textSize = 12f
+                gravity = Gravity.TOP or Gravity.START
+                setPadding(pad, pad, pad, 0)
+                setTextColor(context.getColor(R.color.kb_key_label))
+                setOnClickListener { paste(entry.text) }
+            }, LayoutParams(-1, 0, 1f))
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER
+                action(if (pinned) "إلغاء" else "تثبيت", { history.pin(entry) }, pinned)
+                action("تعديل", { editEntry(entry) })
+                action("حذف", { history.delete(entry) })
+            })
+        }
+
     private fun section(title: String, entries: List<ClipHistory.Entry>, pinned: Boolean) {
         body.addView(label("$title  ·  ${entries.size}", 14f, true))
-        entries.chunked(2).forEach { pair ->
+        if (pinned) {
+            val cardWidth = dp(112)
+            body.addView(android.widget.HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+                addView(LinearLayout(context).apply {
+                    orientation = HORIZONTAL
+                    entries.forEach { entry ->
+                        addView(clipboardCard(entry, true), LayoutParams(cardWidth, dp(116)).apply {
+                            setMargins(pad / 2, pad / 2, pad / 2, pad / 2)
+                        })
+                    }
+                })
+            }, LayoutParams(-1, dp(128)))
+            return
+        }
+
+        entries.chunked(3).forEach { rowEntries ->
             body.addView(LinearLayout(context).apply {
                 orientation = HORIZONTAL
-                pair.forEach { entry ->
-                    addView(LinearLayout(context).apply {
-                        orientation = VERTICAL
-                        setBackgroundResource(R.drawable.bg_clipboard_item)
-                        isClickable = true
-                        isFocusable = true
-                        setOnClickListener { paste(entry.text) }
-                        setOnLongClickListener {
-                            editEntry(entry)
-                            true
-                        }
-                        addView(TextView(context).apply {
-                            text = entry.text
-                            maxLines = 4
-                            minHeight = pad * 7
-                            textSize = 14f
-                            setPadding(pad, pad, pad, 0)
-                            setTextColor(context.getColor(R.color.kb_key_label))
-                            setOnClickListener { paste(entry.text) }
-                        })
-                        addView(LinearLayout(context).apply {
-                            gravity = Gravity.CENTER_VERTICAL
-                            action(if (pinned) "إلغاء" else "تثبيت", { history.pin(entry) }, pinned)
-                            action("تعديل", { editEntry(entry) })
-                            action("حذف", { history.delete(entry) })
-                        })
-                    }, LayoutParams(0, -2, 1f).apply { setMargins(pad / 2, pad / 2, pad / 2, pad / 2) })
+                rowEntries.forEach { entry ->
+                    addView(clipboardCard(entry, false), LayoutParams(0, dp(124), 1f).apply {
+                        setMargins(pad / 3, pad / 3, pad / 3, pad / 3)
+                    })
                 }
-                if (pair.size == 1) addView(View(context), LayoutParams(0, 1, 1f))
+                repeat(3 - rowEntries.size) { addView(View(context), LayoutParams(0, 1, 1f)) }
             })
         }
     }
+
 }

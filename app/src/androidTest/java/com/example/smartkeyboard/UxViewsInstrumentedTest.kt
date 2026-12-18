@@ -5,6 +5,7 @@ import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
@@ -91,6 +92,26 @@ class UxViewsInstrumentedTest {
     }
 
     @Test
+    fun resizeHandleIsCenteredInCompactSuggestionRowAndToolTilesHaveCircularIcons() {
+        instrumentation.runOnMainSync {
+            val toolbar = SuggestionToolbar(context)
+            val row = toolbar.findViewById<View>(R.id.suggestions_row)
+            assertEquals(16, row.layoutParams.height)
+            assertNotNull(toolbar.findViewById<View>(R.id.keyboard_resize_handle))
+
+            val panel = ToolPanel(context, "الأدوات", 3, listOf(
+                ToolPanel.Action("أ", "إجراء", {}, icon = R.drawable.ic_kb_ai)
+            )) {}
+            val tile = panel.findContentDescription("إجراء")
+            assertNotNull(tile)
+            assertNull("Grid tiles must not have a square card background", tile!!.background)
+            val icon = (tile as ViewGroup).getChildAt(0) as ImageView
+            assertTrue(icon.background is GradientDrawable)
+            assertEquals(GradientDrawable.OVAL, (icon.background as GradientDrawable).shape)
+        }
+    }
+
+    @Test
     fun everyPanelHasAWorkingVisibleKeyboardReturnControl() {
         instrumentation.runOnMainSync {
             var toolClosed = false
@@ -141,7 +162,7 @@ class UxViewsInstrumentedTest {
             toolbar.showCopyConfirmation()
 
             assertEquals(View.VISIBLE, toolbar.findViewById<View>(R.id.suggestions_scroll).visibility)
-            assertEquals(View.GONE, toolbar.findViewById<View>(R.id.toolbar_message).visibility)
+            assertEquals(View.INVISIBLE, toolbar.findViewById<View>(R.id.toolbar_message).visibility)
             assertEquals(childCount, container.childCount)
         }
     }

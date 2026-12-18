@@ -276,7 +276,12 @@ class SmartKeyboardService : InputMethodService() {
 
         kv.onKeyOutput = { out -> commitKeyText(out) }
         kv.onAction = { action -> handleKeyboardAction(action) }
-        kv.onHeightDrag = ::applyKeyboardHeight
+        val resizeHandle: com.example.smartkeyboard.toolbar.KeyboardResizeHandle =
+            tb.findViewById(R.id.keyboard_resize_handle)
+        resizeHandle.readHeightDp = {
+            (cont.height / resources.displayMetrics.density).toInt()
+        }
+        resizeHandle.onHeightChanged = ::applyKeyboardHeight
 
         bindTools(tb)
         tb.onSuggestionSelected = { s -> commitSuggestion(s) }

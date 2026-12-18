@@ -64,7 +64,7 @@
     <LinearLayout
         android:id="@+id/suggestions_row"
         android:layout_width="match_parent"
-        android:layout_height="32dp"
+        android:layout_height="16dp"
         android:background="@color/toolbar_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -88,6 +88,12 @@
                 android:orientation="horizontal" />
         </HorizontalScrollView>
 
+        <com.example.smartkeyboard.toolbar.KeyboardResizeHandle
+            android:id="@+id/keyboard_resize_handle"
+            android:layout_width="40dp"
+            android:layout_height="match_parent"
+            android:contentDescription="اسحب لتغيير ارتفاع لوحة المفاتيح" />
+
         <!-- حالة الرسائل/التقدم (يحل محل الرقاقات داخل الارتفاع الثابت) -->
         <TextView
             android:id="@+id/toolbar_message"
@@ -100,7 +106,7 @@
             android:paddingStart="8dp"
             android:paddingEnd="8dp"
             android:textColor="@color/chip_text"
-            android:textSize="14sp"
-            android:visibility="gone" />
+            android:textSize="10sp"
+            android:visibility="invisible" />
     </LinearLayout>
 </merge>
