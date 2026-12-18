@@ -91,7 +91,7 @@ internal class ToolPanel(
         }
         if (listStyle) buildList(content, actions) else buildGrid(content, columns, actions)
         addView(ScrollView(context).apply {
-            fillViewport = true
+            setFillViewport(true)
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
