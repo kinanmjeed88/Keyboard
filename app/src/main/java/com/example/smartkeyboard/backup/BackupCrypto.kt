@@ -2,6 +2,8 @@ package com.example.smartkeyboard.backup
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -65,7 +67,7 @@ object BackupCrypto {
         }
         if (envelope.size < HEADER_BYTES + TAG_BYTES) invalidFormat()
         val header = envelope.copyOfRange(0, HEADER_BYTES)
-        val input = ByteArrayInputStream(header).buffered().let(::java.io.DataInputStream)
+        val input = DataInputStream(ByteArrayInputStream(header))
         val iterations: Int
         val salt: ByteArray
         val iv: ByteArray
@@ -127,7 +129,7 @@ object BackupCrypto {
 
     private fun header(iterations: Int, salt: ByteArray, iv: ByteArray, ciphertextLength: Int) =
         ByteArrayOutputStream(HEADER_BYTES).also { bytes ->
-            java.io.DataOutputStream(bytes).use { output ->
+            DataOutputStream(bytes).use { output ->
                 output.write(MAGIC)
                 output.writeInt(iterations)
                 output.writeByte(salt.size)

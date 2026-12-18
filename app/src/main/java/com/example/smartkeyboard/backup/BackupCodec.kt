@@ -1,6 +1,5 @@
 package com.example.smartkeyboard.backup
 
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
@@ -13,16 +12,14 @@ object BackupCodec {
         prettyPrint = false
     }
 
-    @OptIn(ExperimentalSerializationApi::class)
     fun encode(payload: BackupPayload): ByteArray = try {
-        json.encodeToByteArray(BackupPayload.serializer(), payload)
+        json.encodeToString(BackupPayload.serializer(), payload).encodeToByteArray()
     } catch (_: Exception) {
         throw BackupException(BackupException.Reason.INVALID_CONTENT)
     }
 
-    @OptIn(ExperimentalSerializationApi::class)
     fun decode(bytes: ByteArray): BackupPayload = try {
-        json.decodeFromByteArray(BackupPayload.serializer(), bytes)
+        json.decodeFromString(BackupPayload.serializer(), bytes.decodeToString())
     } catch (_: Exception) {
         throw BackupException(BackupException.Reason.INVALID_FORMAT)
     }
