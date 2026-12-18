@@ -543,7 +543,10 @@ class SmartKeyboardService : InputMethodService() {
             val lastChar = textBefore.lastOrNull()
             if (lastChar != null && (lastChar.isWhitespace() || lastChar in ".,!?،؛؟…\n")) {
                 val words = ArabicNormalizer.surfaceWords(textBefore)
-                val completed = words.lastOrNull()
+                val completed = words.lastOrNull()?.takeIf { candidate ->
+                    val normalized = ArabicNormalizer.normalize(candidate)
+                    normalized.length >= 2 && normalized.any { it.isLetter() }
+                }
                 if (completed != null) {
                     val previous = words.getOrNull(words.size - 2)
                     val signature = previous.orEmpty() + "\u0000" + completed

@@ -62,6 +62,14 @@ class KeyboardLayoutPolicyTest {
     }
 
     @Test
+    fun oneLetterSurfaceTokenCannotFallbackToPreviousWord() {
+        val text = "hello x "
+        assertEquals(listOf("hello", "x"), ArabicNormalizer.surfaceWords(text))
+        assertEquals(listOf("hello"), ArabicNormalizer.words(text))
+        assertEquals("x", ArabicNormalizer.surfaceWords(text).last())
+    }
+
+    @Test
     fun trieReturnsNormalizedKeysForDisplayMapping() {
         val trie = Trie()
         trie.insert(ArabicNormalizer.normalize("مدرسة"), 2)

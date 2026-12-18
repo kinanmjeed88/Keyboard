@@ -33,10 +33,12 @@ object ArabicNormalizer {
     fun isWordChar(ch: Char): Boolean =
         ch.isLetter() || ch in '\u064B'..'\u0652' || ch == '\'' || ch == '-' || ch == '’'
 
-    /** Original surface tokens used for display, learning and insertion. */
+    /** Original surface tokens used for display, learning and insertion.
+     * Keep one-letter tokens here so a completed-word callback cannot accidentally
+     * select the preceding word; length filtering belongs to learning/search. */
     fun surfaceWords(text: String): List<String> =
-        text.split(Regex("\\s+|[^\\p{L}\\p{M}'-]+"))
-            .filter { it.length >= 2 && it.any { c -> c.isLetter() } }
+        text.split(Regex("\\s+|[^\\p{L}\\p{M}'’-]+"))
+            .filter { token -> token.any { c -> c.isLetter() } }
 
     /** Normalized tokens used only as search and learning keys. */
     fun words(text: String): List<String> =
