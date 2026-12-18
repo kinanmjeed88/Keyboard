@@ -37,10 +37,10 @@ jobs:
       - name: Set up Gradle (with cache)
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Build debug APK and run unit tests
+      - name: Build debug/release APKs and run unit tests
         run: |
           set -o pipefail
-          ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace 2>&1 | tee build-output.log
+          ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest --stacktrace 2>&1 | tee build-output.log
 
       # قناة رؤية الأخطاء: سطور الخطأ تُنشر كتعليقات (Annotations) تُقرأ عبر واجهة Checks API
       - name: Publish failure details
