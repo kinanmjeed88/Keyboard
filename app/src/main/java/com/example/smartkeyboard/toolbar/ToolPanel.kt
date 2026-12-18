@@ -33,7 +33,7 @@ internal class ToolPanel(
         val selected: Boolean? = null
     )
 
-    private val listStyle = columns == 4
+    private val listStyle = columns == 1
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
@@ -62,7 +62,8 @@ internal class ToolPanel(
                 setColorFilter(context.getColor(R.color.kb_accent))
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 setBackgroundResource(R.drawable.bg_tool_icon)
-                setPadding(dp(9), dp(9), dp(9), dp(9))
+                val iconPadding = dp(if (size >= 40) 8 else 5)
+                setPadding(iconPadding, iconPadding, iconPadding, iconPadding)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
         } else {
@@ -179,48 +180,54 @@ internal class ToolPanel(
 
     private fun buildGrid(content: LinearLayout, columns: Int, actions: List<Action>) {
         val safeColumns = columns.coerceIn(1, 4)
-        actions.chunked(safeColumns).forEach { group ->
-            val row = LinearLayout(context).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.TOP
+        actions.groupBy { it.group.orEmpty() }.forEach { (section, sectionActions) ->
+            if (section.isNotBlank()) {
+                content.addView(text(section, 11f, context.getColor(R.color.kb_accent)).apply {
+                    setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+                    setPadding(dp(8), dp(7), dp(8), dp(2))
+                })
             }
-            group.forEach { action ->
-                val cell = LinearLayout(context).apply {
-                    orientation = VERTICAL
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    minimumHeight = dp(108)
-                    setPadding(dp(8), dp(10), dp(8), dp(10))
-                    setBackgroundResource(R.drawable.bg_tool_card)
-                    isClickable = true
-                    isFocusable = true
-                    contentDescription = listOfNotNull(action.label, action.detail)
-                        .joinToString("، ")
-                    applyRipple(this)
-                    setOnClickListener { action.run() }
-                    addView(icon(action, 44))
-                    addView(text(action.label, 13f).apply {
+            sectionActions.chunked(safeColumns).forEach { rowActions ->
+                val row = LinearLayout(context).apply {
+                    orientation = HORIZONTAL
+                    gravity = Gravity.TOP
+                }
+                rowActions.forEach { action ->
+                    val cell = LinearLayout(context).apply {
+                        orientation = VERTICAL
                         gravity = Gravity.CENTER
-                        maxLines = 2
-                        ellipsize = android.text.TextUtils.TruncateAt.END
-                        setPadding(0, dp(8), 0, 0)
-                    })
-                    if (!action.detail.isNullOrBlank()) {
-                        addView(text(action.detail!!, 11f, context.getColor(R.color.preview_before)).apply {
+                        minimumHeight = dp(72)
+                        setPadding(dp(4), dp(5), dp(4), dp(5))
+                        setBackgroundResource(R.drawable.bg_tool_card)
+                        isClickable = true
+                        isFocusable = true
+                        val stateDescription = action.selected?.let {
+                            context.getString(if (it) R.string.tool_enabled else R.string.tool_disabled)
+                        }
+                        contentDescription = listOfNotNull(action.label, action.detail, stateDescription)
+                            .joinToString("، ")
+                        applyRipple(this)
+                        setOnClickListener { action.run() }
+                        addView(icon(action, 32))
+                        addView(text(
+                            if (action.selected == true) "${action.label}  ✓" else action.label,
+                            12f
+                        ).apply {
                             gravity = Gravity.CENTER
                             maxLines = 2
                             ellipsize = android.text.TextUtils.TruncateAt.END
-                            setPadding(0, dp(4), 0, 0)
+                            setPadding(0, dp(3), 0, 0)
                         })
                     }
+                    row.addView(cell, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(dp(2), dp(2), dp(2), dp(2))
+                    })
                 }
-                row.addView(cell, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(dp(4), dp(4), dp(4), dp(4))
-                })
+                repeat(safeColumns - rowActions.size) {
+                    row.addView(Space(context), LayoutParams(0, dp(1), 1f))
+                }
+                content.addView(row)
             }
-            repeat(safeColumns - group.size) {
-                row.addView(Space(context), LayoutParams(0, dp(1), 1f))
-            }
-            content.addView(row)
         }
     }
 }

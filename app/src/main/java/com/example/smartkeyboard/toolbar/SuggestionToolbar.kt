@@ -57,10 +57,12 @@ class SuggestionToolbar @JvmOverloads constructor(
 
     /** Suggestions and quick-paste chips belong to the main keyboard only. */
     fun setSuggestionStripVisible(visible: Boolean) {
+        val targetVisibility = if (visible) VISIBLE else GONE
         if (suggestionStripEnabled == visible &&
-            suggestionsRow.visibility == if (visible) VISIBLE else GONE
+            visibility == targetVisibility && suggestionsRow.visibility == targetVisibility
         ) return
         suggestionStripEnabled = visible
+        visibility = if (visible) VISIBLE else GONE
         suggestionsRow.visibility = if (visible) VISIBLE else GONE
     }
 
@@ -100,6 +102,7 @@ class SuggestionToolbar @JvmOverloads constructor(
             val paste = buildChip(label, onClick = { onClipboardAction?.invoke() },
                 onLongClick = { onClipboardAiAction?.invoke() })
             paste.maxWidth = dp(180)
+            paste.textSize = 14f
             paste.ellipsize = TextUtils.TruncateAt.END
             chip.addView(paste, LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT
@@ -109,7 +112,7 @@ class SuggestionToolbar @JvmOverloads constructor(
                 textSize = 20f
                 gravity = Gravity.CENTER
                 minWidth = dp(40)
-                minHeight = dp(40)
+                minHeight = dp(32)
                 setTextColor(context.getColor(R.color.chip_text))
                 contentDescription = context.getString(R.string.clipboard_hide_description)
                 applyPressFeedback(this)
@@ -123,7 +126,7 @@ class SuggestionToolbar @JvmOverloads constructor(
         // Clipboard visibility never reduces the number of available suggestions.
         for (s in lastSuggestions) {
             val suggestion = buildChip(s, onClick = { onSuggestionSelected?.invoke(s) })
-            suggestion.textSize = 16f
+            suggestion.textSize = 14f
             suggestion.minWidth = dp(40)
             suggestion.contentDescription = s
             chipContainer.addView(suggestion, LayoutParams(
