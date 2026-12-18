@@ -264,6 +264,7 @@ class SmartKeyboardService : InputMethodService() {
             onBack = { setEmojiVisible(false) }
         )
         previewCard = card
+        card.onVisibilityChanged = { updateSuggestionStripVisibility() }
 
         kv.isHapticFeedbackEnabled = appSettings.haptics
         kv.language = currentLang
@@ -325,9 +326,16 @@ class SmartKeyboardService : InputMethodService() {
         }
     }
 
+    private fun updateSuggestionStripVisibility() {
+        val overlayOpen = tools != null || emojiVisible || clipPanel != null || voicePanel != null ||
+            previewCard?.visibility == View.VISIBLE
+        toolbar?.setSuggestionStripVisible(!overlayOpen)
+    }
+
     private fun closeTools() {
         tools?.let { keyboardContainer?.removeView(it) }
         tools = null
+        updateSuggestionStripVisibility()
     }
 
     private fun showPanel(title: String, columns: Int, actions: List<Action>, back: () -> Unit = ::closeTools) {
@@ -341,6 +349,7 @@ class SmartKeyboardService : InputMethodService() {
         val panel = ToolPanel(container.context, title, columns, items, back)
         tools = panel
         container.addView(panel, FrameLayout.LayoutParams(-1, -1))
+        updateSuggestionStripVisibility()
     }
 
     private fun showAiTools() {
@@ -350,15 +359,15 @@ class SmartKeyboardService : InputMethodService() {
         }
         showPanel("أدوات الذكاء الاصطناعي", 3, AiTool.entries.map { tool ->
             val icon = when (tool) {
-                AiTool.TRANSLATE -> R.drawable.ic_kb_language
-                AiTool.REPLY -> R.drawable.ic_kb_reply
-                AiTool.CLIPBOARD_REPLY -> R.drawable.ic_kb_paste
-                AiTool.PROOFREAD -> R.drawable.ic_kb_proof
-                AiTool.PARAPHRASE -> R.drawable.ic_kb_paraphrase
-                AiTool.SHORTEN -> R.drawable.ic_kb_shorten
-                AiTool.LENGTHEN -> R.drawable.ic_kb_lengthen
-                AiTool.ENRICH -> R.drawable.ic_kb_ai
-                AiTool.TONE -> R.drawable.ic_kb_tone
+                AiTool.TRANSLATE -> R.drawable.dataapp_ic_translation
+                AiTool.REPLY -> R.drawable.dataapp_ic_reply
+                AiTool.CLIPBOARD_REPLY -> R.drawable.dataapp_ic_clipboard
+                AiTool.PROOFREAD -> R.drawable.dataapp_ic_proofread
+                AiTool.PARAPHRASE -> R.drawable.dataapp_ic_improve
+                AiTool.SHORTEN -> R.drawable.dataapp_ic_improve
+                AiTool.LENGTHEN -> R.drawable.dataapp_ic_continue_writing
+                AiTool.ENRICH -> R.drawable.dataapp_ic_improve
+                AiTool.TONE -> R.drawable.dataapp_ic_tone
             }
             val detail = when (tool) {
                 AiTool.TRANSLATE -> "ترجم النص إلى لغة أخرى"
@@ -440,43 +449,43 @@ class SmartKeyboardService : InputMethodService() {
             )
 
             showPanel("أدوات لوحة المفاتيح", 4, listOf(
-                item("⚙", "الإعدادات", R.drawable.ic_kb_settings,
+                item("⚙", "الإعدادات", R.drawable.dataapp_ic_keyboard_settings,
                     "النسخ الاحتياطي والقاموس والتفضيلات", "عام") {
                     startActivity(Intent(this, com.example.smartkeyboard.ui.SettingsActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 },
-                item("文", "ترجمة", R.drawable.ic_kb_language,
+                item("文", "ترجمة", R.drawable.dataapp_ic_translation,
                     "اختر لغة الهدف وترجم النص", "الكتابة والذكاء", run = ::showLanguages),
-                item("AI", "ذكاء اصطناعي", R.drawable.ic_kb_ai,
+                item("AI", "ذكاء اصطناعي", R.drawable.dataapp_ic_robot_keyboard,
                     "الرد وإعادة الصياغة والاختصار وأدوات الكتابة", "الكتابة والذكاء",
                     run = ::showAiTools),
-                item("✓", "تدقيق", R.drawable.ic_kb_proof,
+                item("✓", "تدقيق", R.drawable.dataapp_ic_proofread,
                     "راجع النص مع معاينة قبل التطبيق", "الكتابة والذكاء") {
                     startAiTask(AiTask.Proofread)
                 },
-                item("▣", "تحديد الكل", R.drawable.ic_kb_select_all,
+                item("▣", "تحديد الكل", R.drawable.dataapp_ic_select_all,
                     "تحديد نص المحرر", "تحرير النص") { edit(android.R.id.selectAll) },
-                item("✂", "قص", R.drawable.ic_kb_cut,
+                item("✂", "قص", R.drawable.dataapp_ic_cut,
                     "قص النص المحدد إلى الحافظة", "تحرير النص") { edit(android.R.id.cut) },
-                item("↶", "تراجع", R.drawable.ic_kb_undo,
+                item("↶", "تراجع", R.drawable.dataapp_ic_undo,
                     "التراجع عن آخر تعديل", "تحرير النص") { edit(android.R.id.undo) },
-                item("↷", "إعادة", R.drawable.ic_kb_redo,
+                item("↷", "إعادة", R.drawable.dataapp_ic_redo,
                     "إعادة آخر تعديل متراجع عنه", "تحرير النص") { edit(android.R.id.redo) },
-                item("▤", "الحافظة", R.drawable.ic_kb_clipboard,
+                item("▤", "الحافظة", R.drawable.dataapp_ic_clipboard,
                     "النص الحالي والسجل والمثبّتات", "اللوحة والحافظة") { openClips() },
-                item("⌕", "بحث بالتحديد", R.drawable.ic_kb_search,
+                item("⌕", "بحث بالتحديد", R.drawable.dataapp_ic_search,
                     "ابحث في الحافظة بالنص المحدد", "اللوحة والحافظة") {
                     if (!isSensitiveField) {
                         openClips(currentInputConnection?.getSelectedText(0)?.toString().orEmpty())
                     } else bar.showMessage(getString(R.string.error_sensitive_field), true)
                 },
-                item("☺", "رموز تعبيرية", R.drawable.ic_kb_emoji,
+                item("☺", "رموز تعبيرية", R.drawable.dataapp_ic_emoji,
                     "التصنيفات والأخيرة وألوان البشرة", "اللوحة والحافظة") {
                     setEmojiVisible(true)
                 },
-                item("◉", "إملاء صوتي", R.drawable.ic_kb_voice,
+                item("◉", "إملاء صوتي", R.drawable.dataapp_ic_voice,
                     "إدخال النص بالميكروفون", "اللوحة والحافظة", run = ::startVoiceInput),
-                item("ع", "تبديل اللغة", R.drawable.ic_kb_language,
+                item("ع", "تبديل اللغة", R.drawable.dataapp_toolbar_language,
                     "التبديل بين العربية والإنجليزية", "اللوحة والحافظة") {
                     handleKeyboardAction(KeyboardAction.SWITCH_LANGUAGE)
                 },
@@ -1100,6 +1109,7 @@ class SmartKeyboardService : InputMethodService() {
         keyboard?.visibility = if (visible) View.GONE else View.VISIBLE
         emojiPicker?.visibility = View.VISIBLE
         emojiPanel?.visibility = if (visible) View.VISIBLE else View.GONE
+        updateSuggestionStripVisibility()
         if (visible) refreshEmojiGridAfterLayout()
     }
 
@@ -1133,6 +1143,7 @@ class SmartKeyboardService : InputMethodService() {
         voiceHelper?.destroy()
         voicePanel?.let { keyboardContainer?.removeView(it) }
         voicePanel = null
+        updateSuggestionStripVisibility()
     }
 
     private fun showVoicePanel() {
@@ -1154,6 +1165,7 @@ class SmartKeyboardService : InputMethodService() {
         }
         container.addView(panel)
         voicePanel = panel
+        updateSuggestionStripVisibility()
     }
 
     private fun startVoiceInput() {
@@ -1215,6 +1227,7 @@ class SmartKeyboardService : InputMethodService() {
     private fun closeClips() {
         clipPanel?.let { keyboardContainer?.removeView(it) }
         clipPanel = null
+        updateSuggestionStripVisibility()
     }
 
     private fun openClips(search: String = "") {
@@ -1235,6 +1248,7 @@ class SmartKeyboardService : InputMethodService() {
         panel.query = search
         clipPanel = panel
         container.addView(panel, FrameLayout.LayoutParams(-1, -1))
+        updateSuggestionStripVisibility()
     }
 
     // ————————————————— مهام الذكاء الاصطناعي (§3.1–3.4) —————————————————

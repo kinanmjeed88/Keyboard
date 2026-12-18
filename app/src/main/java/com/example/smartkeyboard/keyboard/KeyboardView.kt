@@ -558,6 +558,7 @@ class KeyboardView @JvmOverloads constructor(
                     maxLines = 1
                     setTextColor(colors.label)
                     setPadding((2 * density).toInt(), 0, (2 * density).toInt(), 0)
+                    setBackgroundResource(R.drawable.bg_key_popup_state)
                     setOnClickListener {
                         dismissPopup()
                         onKeyOutput?.invoke(output)

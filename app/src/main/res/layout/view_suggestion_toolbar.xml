@@ -12,59 +12,59 @@
         <ImageButton
             android:id="@+id/tool_edit"
             style="@style/KeyboardTool"
-            android:contentDescription="تحرير النص"
-            android:src="@drawable/ic_kb_edit" />
+            android:contentDescription="أدوات لوحة المفاتيح"
+            android:src="@drawable/dataapp_ic_keyboard_settings" />
 
         <ImageButton
             android:id="@+id/tool_emoji"
             style="@style/KeyboardTool"
             android:contentDescription="الوجوه التعبيرية"
-            android:src="@drawable/ic_kb_emoji" />
+            android:src="@drawable/dataapp_toolbar_emoji" />
 
         <ImageButton
             android:id="@+id/tool_voice"
             style="@style/KeyboardTool"
             android:contentDescription="إملاء صوتي"
-            android:src="@drawable/ic_kb_voice" />
+            android:src="@drawable/dataapp_toolbar_voice" />
 
         <ImageButton
             android:id="@+id/tool_copy"
             style="@style/KeyboardTool"
             android:contentDescription="نسخ"
-            android:src="@drawable/ic_kb_copy" />
+            android:src="@drawable/dataapp_toolbar_copy" />
 
         <ImageButton
             android:id="@+id/tool_language"
             style="@style/KeyboardTool"
             android:contentDescription="تبديل اللغة"
-            android:src="@drawable/ic_kb_language" />
+            android:src="@drawable/dataapp_toolbar_language"
+            android:tint="#FFFFFFFF" />
 
         <ImageButton
             android:id="@+id/tool_paste"
             style="@style/KeyboardTool"
             android:contentDescription="الحافظة، ضغط مطوّل للصق"
-            android:src="@drawable/ic_kb_clipboard" />
+            android:src="@drawable/dataapp_toolbar_clipboard" />
 
         <ImageButton
             android:id="@+id/tool_proof"
             style="@style/KeyboardTool"
             android:contentDescription="تدقيق النص"
-            android:src="@drawable/ic_kb_proof" />
+            android:src="@drawable/dataapp_toolbar_proofread"
+            android:tint="#FFFFFFFF" />
 
-        <TextView
+        <ImageButton
             android:id="@+id/ai_tools_button"
             style="@style/KeyboardTool"
-            android:gravity="center"
             android:contentDescription="@string/ai_tools"
-            android:text="AI"
-            android:textColor="#FFFFFFFF"
-            android:textStyle="bold" />
+            android:src="@drawable/dataapp_ic_robot_keyboard"
+            android:tint="#FFFFFFFF" />
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/suggestions_row"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="40dp"
         android:background="@color/toolbar_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"

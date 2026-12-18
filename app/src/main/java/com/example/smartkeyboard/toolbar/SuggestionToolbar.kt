@@ -8,6 +8,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.smartkeyboard.R
@@ -26,10 +27,12 @@ class SuggestionToolbar @JvmOverloads constructor(
     var onClipboardDismiss: (() -> Unit)? = null
 
     private val chipContainer: LinearLayout
-    private val aiToolsButton: TextView
+    private val aiToolsButton: ImageButton
     private val messageView: TextView
     private val suggestionsScroll: View
+    private val suggestionsRow: View
 
+    private var suggestionStripEnabled = true
     private var clipboardChipVisible = false
     private var clipboardPreview: String = ""
     private var lastSuggestions: List<String> = emptyList()
@@ -43,12 +46,22 @@ class SuggestionToolbar @JvmOverloads constructor(
         aiToolsButton = findViewById(R.id.ai_tools_button)
         messageView = findViewById(R.id.toolbar_message)
         suggestionsScroll = findViewById(R.id.suggestions_scroll)
+        suggestionsRow = findViewById(R.id.suggestions_row)
         aiToolsButton.setOnClickListener { onOpenAi?.invoke() }
     }
 
     fun setSuggestions(items: List<String>) {
         lastSuggestions = SuggestionPolicy.sanitize(items)
         renderChips()
+    }
+
+    /** Suggestions and quick-paste chips belong to the main keyboard only. */
+    fun setSuggestionStripVisible(visible: Boolean) {
+        if (suggestionStripEnabled == visible &&
+            suggestionsRow.visibility == if (visible) VISIBLE else GONE
+        ) return
+        suggestionStripEnabled = visible
+        suggestionsRow.visibility = if (visible) VISIBLE else GONE
     }
 
     fun setAiToolsEnabled(enabled: Boolean) {
@@ -95,8 +108,8 @@ class SuggestionToolbar @JvmOverloads constructor(
                 text = "×"
                 textSize = 20f
                 gravity = Gravity.CENTER
-                minWidth = dp(48)
-                minHeight = dp(48)
+                minWidth = dp(40)
+                minHeight = dp(40)
                 setTextColor(context.getColor(R.color.chip_text))
                 contentDescription = context.getString(R.string.clipboard_hide_description)
                 applyPressFeedback(this)
@@ -110,8 +123,8 @@ class SuggestionToolbar @JvmOverloads constructor(
         // Clipboard visibility never reduces the number of available suggestions.
         for (s in lastSuggestions) {
             val suggestion = buildChip(s, onClick = { onSuggestionSelected?.invoke(s) })
-            suggestion.textSize = 18f
-            suggestion.minWidth = dp(48)
+            suggestion.textSize = 16f
+            suggestion.minWidth = dp(40)
             suggestion.contentDescription = s
             chipContainer.addView(suggestion, LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT
@@ -212,6 +225,7 @@ class AiPreviewCard @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : LinearLayout(context, attrs, defStyleAttr) {
 
+    var onVisibilityChanged: ((Boolean) -> Unit)? = null
     var onApply: (() -> Unit)? = null
     var onUndo: (() -> Unit)? = null
     var onCancel: (() -> Unit)? = null
@@ -258,7 +272,7 @@ class AiPreviewCard @JvmOverloads constructor(
         undoBtn.visibility = GONE
         closeBtn.visibility = VISIBLE
         regenBtn.visibility = VISIBLE
-        visibility = VISIBLE
+        setCardVisible(true)
     }
 
     /** مرحلة ما بعد التطبيق: يصبح التراجع متاحاً */
@@ -269,11 +283,18 @@ class AiPreviewCard @JvmOverloads constructor(
         undoBtn.visibility = VISIBLE
         closeBtn.visibility = VISIBLE
         regenBtn.visibility = VISIBLE
-        visibility = VISIBLE
+        setCardVisible(true)
     }
 
     fun hideCard() {
-        visibility = GONE
+        setCardVisible(false)
+    }
+
+    private fun setCardVisible(visible: Boolean) {
+        val next = if (visible) VISIBLE else GONE
+        if (visibility == next) return
+        visibility = next
+        onVisibilityChanged?.invoke(visible)
     }
 
 }
