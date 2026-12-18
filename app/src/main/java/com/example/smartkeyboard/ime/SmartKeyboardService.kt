@@ -462,7 +462,7 @@ class SmartKeyboardService : InputMethodService() {
                     "التراجع عن آخر تعديل", "تحرير النص") { edit(android.R.id.undo) },
                 item("↷", "إعادة", R.drawable.ic_kb_redo,
                     "إعادة آخر تعديل متراجع عنه", "تحرير النص") { edit(android.R.id.redo) },
-                item("▤", "الحافظة", R.drawable.ic_kb_paste,
+                item("▤", "الحافظة", R.drawable.ic_kb_clipboard,
                     "النص الحالي والسجل والمثبّتات", "اللوحة والحافظة") { openClips() },
                 item("⌕", "بحث بالتحديد", R.drawable.ic_kb_search,
                     "ابحث في الحافظة بالنص المحدد", "اللوحة والحافظة") {

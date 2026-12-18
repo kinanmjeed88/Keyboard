@@ -83,6 +83,14 @@ internal class ClipHistory(scope: CoroutineScope, private val prefs: SecurePrefs
         update { list -> list.map { if (it == entry) it.copy(pinned = !it.pinned) else it } }
     }
 
+    fun edit(entry: Entry, text: String) = operations.trySend {
+        val normalized = text.trim()
+        if (normalized.isNotEmpty()) update { list ->
+            list.map { if (it == entry) it.copy(text = normalized) else it }
+                .distinctBy { it.text }
+        }
+    }
+
     fun delete(entry: Entry) = operations.trySend { update { list -> list - entry } }
     fun clearRecent() = operations.trySend { update { list -> list.filter { it.pinned } } }
     fun clearAll() = operations.trySend { update { emptyList() } }

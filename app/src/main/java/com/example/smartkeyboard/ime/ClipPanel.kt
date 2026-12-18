@@ -2,9 +2,13 @@ package com.example.smartkeyboard.ime
 
 import android.content.Context
 import android.graphics.Typeface
+import android.app.AlertDialog
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -23,9 +27,26 @@ internal class ClipPanel(
 ) : LinearLayout(context) {
     private val pad = (8 * resources.displayMetrics.density).toInt()
     private val body = LinearLayout(context).apply { orientation = VERTICAL }
+    private val searchField = EditText(context).apply {
+        hint = "البحث في الحافظة"
+        textSize = 14f
+        singleLine = true
+        setPadding(pad, pad / 2, pad, pad / 2)
+        setBackgroundResource(R.drawable.bg_clipboard_search)
+    }
+    private var syncingSearch = false
     private var confirming = false
     var query = ""
-        set(value) { field = value; render() }
+        set(value) {
+            field = value
+            if (searchField.text.toString() != value) {
+                syncingSearch = true
+                searchField.setText(value)
+                searchField.setSelection(searchField.text.length)
+                syncingSearch = false
+            }
+            render()
+        }
 
     init {
         orientation = VERTICAL
@@ -34,6 +55,14 @@ internal class ClipPanel(
         setBackgroundColor(context.getColor(R.color.kb_background))
         addView(LayoutInflater.from(context).inflate(R.layout.view_panel_header, this, false))
         PanelNavigation.bind(this, context.getString(R.string.clipboard_panel_title), close)
+        addView(searchField, LayoutParams(-1, -2).apply { setMargins(pad, pad / 2, pad, pad / 2) })
+        searchField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (!syncingSearch) query = s?.toString().orEmpty()
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
         addView(ScrollView(context).apply {
             isFillViewport = true
             addView(body)
@@ -102,29 +131,56 @@ internal class ClipPanel(
         if (recent.isNotEmpty()) section("الأخيرة", recent, false)
     }
 
+    private fun editEntry(entry: ClipHistory.Entry) {
+        val editor = EditText(context).apply {
+            setText(entry.text)
+            setSelection(text.length)
+            minLines = 3
+            setPadding(pad * 2, pad, pad * 2, pad)
+        }
+        AlertDialog.Builder(context)
+            .setTitle("تعديل المقطع")
+            .setView(editor)
+            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("حفظ") { _, _ -> history.edit(entry, editor.text.toString()) }
+            .show()
+    }
+
     private fun section(title: String, entries: List<ClipHistory.Entry>, pinned: Boolean) {
         body.addView(label("$title  ·  ${entries.size}", 14f, true))
-        entries.forEach { entry ->
+        entries.chunked(2).forEach { pair ->
             body.addView(LinearLayout(context).apply {
-                orientation = VERTICAL
-                setBackgroundResource(R.drawable.bg_clipboard_item)
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { paste(entry.text) }
-                addView(TextView(context).apply {
-                    text = entry.text
-                    maxLines = 4
-                    textSize = 14f
-                    setPadding(pad, pad, pad, 0)
-                    setTextColor(context.getColor(R.color.kb_key_label))
-                    setOnClickListener { paste(entry.text) }
-                })
-                addView(LinearLayout(context).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    action(if (pinned) "إلغاء التثبيت" else "تثبيت", { history.pin(entry) }, pinned)
-                    action("حذف", { history.delete(entry) })
-                })
-            }, LayoutParams(-1, -2).apply { setMargins(pad, pad / 2, pad, pad / 2) })
+                orientation = HORIZONTAL
+                pair.forEach { entry ->
+                    addView(LinearLayout(context).apply {
+                        orientation = VERTICAL
+                        setBackgroundResource(R.drawable.bg_clipboard_item)
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener { paste(entry.text) }
+                        setOnLongClickListener {
+                            editEntry(entry)
+                            true
+                        }
+                        addView(TextView(context).apply {
+                            text = entry.text
+                            maxLines = 4
+                            minHeight = pad * 7
+                            textSize = 14f
+                            setPadding(pad, pad, pad, 0)
+                            setTextColor(context.getColor(R.color.kb_key_label))
+                            setOnClickListener { paste(entry.text) }
+                        })
+                        addView(LinearLayout(context).apply {
+                            gravity = Gravity.CENTER_VERTICAL
+                            action(if (pinned) "إلغاء" else "تثبيت", { history.pin(entry) }, pinned)
+                            action("تعديل", { editEntry(entry) })
+                            action("حذف", { history.delete(entry) })
+                        })
+                    }, LayoutParams(0, -2, 1f).apply { setMargins(pad / 2, pad / 2, pad / 2, pad / 2) })
+                }
+                if (pair.size == 1) addView(View(context), LayoutParams(0, 1, 1f))
+            })
         }
     }
 }
