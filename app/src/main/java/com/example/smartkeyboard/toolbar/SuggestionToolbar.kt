@@ -102,7 +102,7 @@ class SuggestionToolbar @JvmOverloads constructor(
             val paste = buildChip(label, onClick = { onClipboardAction?.invoke() },
                 onLongClick = { onClipboardAiAction?.invoke() })
             paste.maxWidth = dp(180)
-            paste.textSize = 10f
+            paste.textSize = 13f
             paste.ellipsize = TextUtils.TruncateAt.END
             chip.addView(paste, LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT
@@ -112,7 +112,7 @@ class SuggestionToolbar @JvmOverloads constructor(
                 textSize = 12f
                 gravity = Gravity.CENTER
                 minWidth = dp(40)
-                minHeight = dp(16)
+                minHeight = dp(23)
                 setTextColor(context.getColor(R.color.chip_text))
                 contentDescription = context.getString(R.string.clipboard_hide_description)
                 applyPressFeedback(this)
@@ -126,7 +126,7 @@ class SuggestionToolbar @JvmOverloads constructor(
         // Clipboard visibility never reduces the number of available suggestions.
         for (s in lastSuggestions) {
             val suggestion = buildChip(s, onClick = { onSuggestionSelected?.invoke(s) })
-            suggestion.textSize = 10f
+            suggestion.textSize = 14f
             suggestion.minWidth = dp(40)
             suggestion.contentDescription = s
             chipContainer.addView(suggestion, LayoutParams(

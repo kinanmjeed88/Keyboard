@@ -87,7 +87,7 @@ class UxViewsInstrumentedTest {
             toolbar.setSuggestionStripVisible(false)
             val compactHeight = measureHeight()
             val collapsedDp = (fullHeight - compactHeight) / context.resources.displayMetrics.density
-            assertTrue("Hiding suggestions should remove only the compact row", collapsedDp in 12f..20f)
+            assertTrue("Hiding suggestions should remove only the compact row", collapsedDp in 18f..28f)
         }
     }
 
@@ -96,8 +96,17 @@ class UxViewsInstrumentedTest {
         instrumentation.runOnMainSync {
             val toolbar = SuggestionToolbar(context)
             val row = toolbar.findViewById<View>(R.id.suggestions_row)
-            assertEquals(16, row.layoutParams.height)
-            assertNotNull(toolbar.findViewById<View>(R.id.keyboard_resize_handle))
+            assertEquals(23, row.layoutParams.height)
+            val width = (360 * context.resources.displayMetrics.density).toInt()
+            toolbar.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec((120 * context.resources.displayMetrics.density).toInt(), View.MeasureSpec.AT_MOST)
+            )
+            val handle = toolbar.findViewById<View>(R.id.keyboard_resize_handle)
+            val suggestions = toolbar.findViewById<View>(R.id.suggestions_scroll)
+            assertNotNull(handle)
+            assertEquals((40 * context.resources.displayMetrics.density).toInt(), handle.measuredWidth)
+            assertEquals((suggestions.parent as View).measuredWidth, suggestions.measuredWidth)
 
             val panel = ToolPanel(context, "الأدوات", 3, listOf(
                 ToolPanel.Action("أ", "إجراء", {}, icon = R.drawable.ic_kb_ai)
@@ -108,6 +117,28 @@ class UxViewsInstrumentedTest {
             val icon = (tile as ViewGroup).getChildAt(0) as ImageView
             assertTrue(icon.background is GradientDrawable)
             assertEquals(GradientDrawable.OVAL, (icon.background as GradientDrawable).shape)
+        }
+    }
+
+    @Test
+    fun toolGridsKeepFiveOrSixActionsPerContinuousRow() {
+        instrumentation.runOnMainSync {
+            val actions = (1..12).map { index ->
+                ToolPanel.Action("$index", "أداة $index", {}, group = "قسم $index")
+            }
+            val panel = ToolPanel(context, "أدوات", 3, actions) {}
+            val scroll = panel.getChildAt(1) as android.widget.ScrollView
+            val grid = scroll.getChildAt(0) as LinearLayout
+            val columns = if (context.resources.configuration.screenWidthDp >= 390) 6 else 5
+            assertEquals(12 / columns + if (12 % columns == 0) 0 else 1, grid.childCount)
+            assertEquals(columns, (grid.getChildAt(0) as LinearLayout).childCount)
+            assertNull(grid.findText("قسم 1"))
+            val fullKeyboardHeight = (250 * context.resources.displayMetrics.density).toInt()
+            panel.measure(
+                View.MeasureSpec.makeMeasureSpec((360 * context.resources.displayMetrics.density).toInt(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(fullKeyboardHeight, View.MeasureSpec.EXACTLY)
+            )
+            assertEquals(fullKeyboardHeight, panel.measuredHeight)
         }
     }
 
@@ -181,7 +212,8 @@ class UxViewsInstrumentedTest {
                 selected = true
             )
             val panel = ToolPanel(context, "الأدوات", 4, listOf(action)) {}
-            assertNotNull(panel.findText("عام"))
+            assertNull("Grid actions are stacked continuously without visual group breaks",
+                panel.findText("عام"))
             assertNull("Descriptions stay available to accessibility, not visible in compact tiles",
                 panel.findText("وصف الإجراء • مفعّل"))
             val row = panel.findContentDescription("ذكاء، وصف الإجراء، مفعّل")

@@ -161,6 +161,7 @@ internal class ClipPanel(
             addView(TextView(context).apply {
                 text = entry.text
                 maxLines = 3
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 textSize = 12f
                 gravity = Gravity.TOP or Gravity.START
                 setPadding(pad, pad, pad, 0)
@@ -186,12 +187,12 @@ internal class ClipPanel(
                 addView(LinearLayout(context).apply {
                     orientation = HORIZONTAL
                     entries.forEach { entry ->
-                        addView(clipboardCard(entry, true), LayoutParams(cardWidth, dp(116)).apply {
+                        addView(clipboardCard(entry, true), LayoutParams(cardWidth, dp(96)).apply {
                             setMargins(pad / 2, pad / 2, pad / 2, pad / 2)
                         })
                     }
                 })
-            }, LayoutParams(-1, dp(128)))
+            }, LayoutParams(-1, dp(104)))
             return
         }
 
@@ -199,7 +200,7 @@ internal class ClipPanel(
             body.addView(LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 rowEntries.forEach { entry ->
-                    addView(clipboardCard(entry, false), LayoutParams(0, dp(124), 1f).apply {
+                    addView(clipboardCard(entry, false), LayoutParams(0, dp(96), 1f).apply {
                         setMargins(pad / 3, pad / 3, pad / 3, pad / 3)
                     })
                 }
