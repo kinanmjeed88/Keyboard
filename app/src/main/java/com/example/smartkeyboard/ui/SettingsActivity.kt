@@ -190,16 +190,16 @@ class SettingsActivity : ComponentActivity() {
      *   بدل ادعاء خاطئ.
      */
     private fun readImeState(): ImeSetupState {
-        val flat = ComponentName(this, SmartKeyboardService::class.java).flattenToString()
+        val service = ComponentName(this, SmartKeyboardService::class.java)
         val imm = getSystemService(InputMethodManager::class.java)
-        val enabled = imm?.enabledInputMethodList?.any { it.id == flat } == true
+        val enabled = imm?.enabledInputMethodList?.any { it.component == service } == true
 
         val isDefault: Boolean? =
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 try {
                     Settings.Secure.getString(
                         contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD
-                    ) == flat
+                    )?.let { ComponentName.unflattenFromString(it) == service }
                 } catch (e: SecurityException) {
                     null // بعض الأجهزة تفرض الحماية مبكراً
                 }
@@ -271,6 +271,14 @@ private fun SettingsScreen(
 
     var showNumberRow by remember { mutableStateOf(settings.showNumberRow) }
     var arabicNumerals by remember { mutableStateOf(settings.arabicNumerals) }
+    androidx.compose.runtime.DisposableEffect(settings) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            showNumberRow = settings.showNumberRow
+            arabicNumerals = settings.arabicNumerals
+        }
+        settings.observe(listener)
+        onDispose { settings.stopObserving(listener) }
+    }
     val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
     var heightDp by remember(orientation) {
         mutableStateOf(secure.getKeyboardHeightDp(orientation).toFloat())

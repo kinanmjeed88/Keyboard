@@ -93,6 +93,10 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit().putString("theme_mode", value).apply()
 
     /** إظهار صف الأرقام الثابت — الوثيقة §3.12 */
+    var haptics: Boolean
+        get() = prefs.getBoolean("haptics", true)
+        set(value) = prefs.edit().putBoolean("haptics", value).apply()
+
     var showNumberRow: Boolean
         get() = prefs.getBoolean("show_number_row", true)
         set(value) = prefs.edit().putBoolean("show_number_row", value).apply()
