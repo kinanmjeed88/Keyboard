@@ -11,8 +11,17 @@ import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.Typeface
+import android.util.TypedValue
+import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
 import androidx.emoji2.emojipicker.EmojiPickerView
 import androidx.emoji2.text.EmojiCompat
@@ -83,6 +92,13 @@ class SmartKeyboardService : InputMethodService() {
     private var toolbar: SuggestionToolbar? = null
     private var keyboard: KeyboardView? = null
     private var keyboardContainer: FrameLayout? = null
+    private var dragLayer: FrameLayout? = null
+    private var stripActionIds: MutableList<String> = mutableListOf()
+    private var toolsActionIds: MutableList<String> = mutableListOf()
+    private val stripButtons: MutableList<View> = mutableListOf()
+    private var dragGhost: View? = null
+    private var dragActionId: String? = null
+    private var dragHighlightSlot: Int = -1
     private var configuredKeyboardHeightDp: Int? = null
     private var emojiPicker: EmojiPickerView? = null
     private var emojiPickerContainer: FrameLayout? = null
@@ -268,6 +284,7 @@ class SmartKeyboardService : InputMethodService() {
         val tb: SuggestionToolbar = view.findViewById(R.id.suggestion_toolbar)
         val kv: KeyboardView = view.findViewById(R.id.keyboard_view)
         val cont: FrameLayout = view.findViewById(R.id.keyboard_container)
+        dragLayer = view.findViewById(R.id.drag_layer)
         val pickerContainer: FrameLayout = view.findViewById(R.id.emoji_picker_container)
         val emojiPanelView: View = view.findViewById(R.id.emoji_panel)
         val card: AiPreviewCard = view.findViewById(R.id.preview_card)
@@ -312,10 +329,6 @@ class SmartKeyboardService : InputMethodService() {
         bindTools(tb)
         tb.onSuggestionSelected = { s -> commitSuggestion(s) }
         tb.onOpenAi = { showAiTools() }
-        tb.findViewById<View>(R.id.tool_language).setOnLongClickListener {
-            showLanguages()
-            true
-        }
         tb.onClipboardAction = { pasteClipboard() }
         tb.onClipboardDismiss = { dismissClipboardChip() }
         tb.onClipboardAiAction = { startAiTask(AiTask.ReplyToClipboard) }
@@ -357,10 +370,13 @@ class SmartKeyboardService : InputMethodService() {
         // The app's own setup/settings text fields are not the typing surface; avoid showing
         // keyboard suggestions and quick actions over those screens while the IME stays open.
         val editingInsideKeyboardApp = currentEditorInfo?.packageName == packageName
-        val fullPanelOpen = tools != null || emojiVisible || clipPanel != null ||
+        val otherPanelOpen = emojiVisible || clipPanel != null ||
             voicePanel != null || previewCard?.visibility == View.VISIBLE
-        val showToolbar = !editingInsideKeyboardApp && !fullPanelOpen
-        toolbar?.setSuggestionStripVisible(showToolbar)
+        when {
+            editingInsideKeyboardApp || otherPanelOpen -> toolbar?.setSuggestionStripVisible(false)
+            tools != null -> toolbar?.setIconsOnlyVisible()
+            else -> toolbar?.setSuggestionStripVisible(true)
+        }
         applyKeyboardContainerHeight()
     }
 
@@ -382,6 +398,10 @@ class SmartKeyboardService : InputMethodService() {
             else action.copy(run = { closeTools(); action.run() })
         }
         val panel = ToolPanel(container.context, title, columns, items, back)
+        panel.onActionDragStart = { action, source -> startToolDrag(action, source) }
+        panel.onActionDragMove = { rawX, rawY -> moveToolDrag(rawX, rawY) }
+        panel.onActionDragEnd = { endToolDrag() }
+        panel.onActionDragCancel = { cancelToolDrag() }
         tools = panel
         container.addView(panel, FrameLayout.LayoutParams(-1, -1))
         updateSuggestionStripVisibility()
@@ -456,131 +476,357 @@ class SmartKeyboardService : InputMethodService() {
         }, back = ::showAiTools)
     }
 
+    private data class ToolDef(
+        val id: String,
+        val symbol: String,
+        val label: String,
+        val icon: Int?,
+        val detail: String,
+        val group: String,
+        val selected: (() -> Boolean?)? = null,
+        val toggle: Boolean = false,
+        val stripRun: (() -> Unit)? = null,
+        /** Last so trailing-lambda entries bind here. */
+        val run: () -> Unit = {}
+    )
+
+    private fun editContextMenu(action: Int) {
+        if (!inputViewActive) return
+        if (isSensitiveField && action != android.R.id.paste) {
+            toolbar?.showMessage(getString(R.string.error_sensitive_field), isError = true)
+            return
+        }
+        autoProofSuppressed = true
+        autoProofJob?.cancel()
+        if (currentInputConnection?.performContextMenuAction(action) != true) {
+            toolbar?.showMessage("المحرّر لا يدعم هذا الإجراء", isError = true)
+        }
+    }
+
+    private fun copySelectedText() {
+        if (isSensitiveField) {
+            copyText(null)
+            return
+        }
+        val ic = currentInputConnection ?: return
+        val selected = ic.getSelectedText(0)?.toString()
+        if (!selected.isNullOrEmpty()) copyText(selected)
+        else if (selStart != selEnd) editContextMenu(android.R.id.copy)
+        else toolbar?.showMessage("حدّد نصاً لنسخه.", isError = true)
+    }
+
+    /** Master registry: every swappable action lives either in the top strip or in the tools list. */
+    private fun buildToolRegistry(): Map<String, ToolDef> = linkedMapOf(
+        "tools" to ToolDef(
+            "tools", "⊞", "أدوات لوحة المفاتيح", R.drawable.dataapp_ic_keyboard_settings,
+            "قائمة أدوات الكيبورد بالكامل", "عام",
+            run = { /* already closed by the panel wrapper; stripRun toggles */ },
+            stripRun = { if (tools == null) openTools() else closeTools() }
+        ),
+        "settings" to ToolDef(
+            "settings", "⚙", "الإعدادات", R.drawable.dataapp_ic_keyboard_settings,
+            "النسخ الاحتياطي والقاموس والتفضيلات", "عام"
+        ) {
+            startActivity(Intent(this, com.example.smartkeyboard.ui.SettingsActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        },
+        "translate" to ToolDef(
+            "translate", "文", "ترجمة", R.drawable.dataapp_ic_translation,
+            "اختر لغة الهدف وترجم النص", "الكتابة والذكاء", run = ::showLanguages
+        ),
+        "ai" to ToolDef(
+            "ai", "AI", "ذكاء اصطناعي", R.drawable.dataapp_ic_robot_keyboard,
+            "الرد وإعادة الصياغة والاختصار وأدوات الكتابة", "الكتابة والذكاء", run = ::showAiTools
+        ),
+        "proof" to ToolDef(
+            "proof", "✓", "تدقيق", R.drawable.dataapp_toolbar_proofread,
+            "راجع النص مع معاينة قبل التطبيق", "الكتابة والذكاء"
+        ) { startAiTask(AiTask.Proofread) },
+        "select_all" to ToolDef(
+            "select_all", "▣", "تحديد الكل", R.drawable.dataapp_ic_select_all,
+            "تحديد نص المحرر", "تحرير النص"
+        ) { editContextMenu(android.R.id.selectAll) },
+        "cut" to ToolDef(
+            "cut", "✂", "قص", R.drawable.dataapp_ic_cut,
+            "قص النص المحدد إلى الحافظة", "تحرير النص"
+        ) { editContextMenu(android.R.id.cut) },
+        "undo" to ToolDef(
+            "undo", "↶", "تراجع", R.drawable.dataapp_ic_undo,
+            "التراجع عن آخر تعديل", "تحرير النص"
+        ) { editContextMenu(android.R.id.undo) },
+        "redo" to ToolDef(
+            "redo", "↷", "إعادة", R.drawable.dataapp_ic_redo,
+            "إعادة آخر تعديل متراجع عنه", "تحرير النص"
+        ) { editContextMenu(android.R.id.redo) },
+        "copy" to ToolDef(
+            "copy", "⧉", "نسخ", R.drawable.dataapp_toolbar_copy,
+            "نسخ النص المحدد", "تحرير النص", run = ::copySelectedText
+        ),
+        "paste" to ToolDef(
+            "paste", "▤", "الحافظة", R.drawable.dataapp_toolbar_clipboard,
+            "النص الحالي والسجل والمثبّتات", "اللوحة والحافظة"
+        ) {
+            if (clipPanel == null) {
+                closeTools()
+                openClips()
+            } else {
+                closeClips()
+            }
+        },
+        "emoji" to ToolDef(
+            "emoji", "☺", "رموز تعبيرية", R.drawable.dataapp_toolbar_emoji,
+            "التصنيفات والأخيرة وألوان البشرة", "اللوحة والحافظة",
+            run = { setEmojiVisible(true) },
+            stripRun = { setEmojiVisible(!emojiVisible) }
+        ),
+        "voice" to ToolDef(
+            "voice", "◉", "إملاء صوتي", R.drawable.dataapp_toolbar_voice,
+            "إدخال النص بالميكروفون", "اللوحة والحافظة", run = ::startVoiceInput
+        ),
+        "language" to ToolDef(
+            "language", "ع", "تبديل اللغة", R.drawable.dataapp_toolbar_language,
+            "التبديل بين العربية والإنجليزية", "اللوحة والحافظة"
+        ) { handleKeyboardAction(KeyboardAction.SWITCH_LANGUAGE) },
+        "number_row" to ToolDef(
+            "number_row", "123", "صف الأرقام", null,
+            "إظهار الأرقام أعلى الحروف", "إعدادات سريعة",
+            selected = { appSettings.showNumberRow }, toggle = true
+        ) { appSettings.showNumberRow = !appSettings.showNumberRow },
+        "numerals" to ToolDef(
+            "numerals", if (appSettings.arabicNumerals) "١٢٣" else "123", "نسق الأرقام", null,
+            if (appSettings.arabicNumerals) "الآن: الأرقام العربية ١٢٣" else "الآن: الأرقام الإنجليزية 123",
+            "إعدادات سريعة",
+            selected = { appSettings.arabicNumerals }, toggle = true
+        ) { appSettings.arabicNumerals = !appSettings.arabicNumerals },
+        "haptics" to ToolDef(
+            "haptics", "≋", "اهتزاز", R.drawable.ic_kb_haptics, "اهتزاز عند الضغط",
+            "إعدادات سريعة", selected = { appSettings.haptics }, toggle = true
+        ) { appSettings.haptics = !appSettings.haptics },
+        "learning" to ToolDef(
+            "learning", "ع", "التعلم المحلي", R.drawable.ic_kb_learning,
+            "حفظ الكلمات على الجهاز", "إعدادات سريعة",
+            selected = { appSettings.learningEnabled }, toggle = true
+        ) { appSettings.learningEnabled = !appSettings.learningEnabled },
+        "suggestions" to ToolDef(
+            "suggestions", "✦", "الاقتراحات", R.drawable.ic_kb_suggestions,
+            "اقتراح الكلمات أثناء الكتابة", "إعدادات سريعة",
+            selected = { appSettings.suggestionsEnabled }, toggle = true
+        ) { appSettings.suggestionsEnabled = !appSettings.suggestionsEnabled },
+        "ai_enabled" to ToolDef(
+            "ai_enabled", "AI", "أدوات AI", R.drawable.ic_kb_ai,
+            "السماح بإجراءات الذكاء الاصطناعي", "إعدادات سريعة",
+            selected = { appSettings.aiToolsEnabled }, toggle = true
+        ) { appSettings.aiToolsEnabled = !appSettings.aiToolsEnabled },
+        "clipboard_quick" to ToolDef(
+            "clipboard_quick", "▤", "اللصق السريع", R.drawable.ic_kb_paste,
+            "إظهار شريحة بعد نسخ نص جديد", "إعدادات سريعة",
+            selected = { appSettings.clipboardQuickActionEnabled }, toggle = true
+        ) { appSettings.clipboardQuickActionEnabled = !appSettings.clipboardQuickActionEnabled },
+        "auto_proofread" to ToolDef(
+            "auto_proofread", "✓", "التدقيق التلقائي", R.drawable.ic_kb_proof,
+            "التدقيق بعد علامة الترقيم", "إعدادات سريعة",
+            selected = { appSettings.autoProofreadEnabled }, toggle = true
+        ) { appSettings.autoProofreadEnabled = !appSettings.autoProofreadEnabled }
+    )
+
+    private fun keyboardToolActions(): List<Action> {
+        val registry = buildToolRegistry()
+        return toolsActionIds.mapNotNull { registry[it] }.map { def ->
+            Action(
+                symbol = def.symbol, label = def.label, run = def.run, icon = def.icon,
+                detail = def.detail, group = def.group,
+                selected = def.selected?.invoke(),
+                refresh = if (def.toggle) ({ keyboardToolActions() }) else null,
+                id = def.id
+            )
+        }
+    }
+
+    private fun openTools() {
+        showPanel("أدوات لوحة المفاتيح", 4, keyboardToolActions())
+    }
+
+    private fun loadActionOrders() {
+        val known = buildToolRegistry().keys
+        val strip = appSettings.stripActionOrder
+            .filter { it in known }.distinct().take(8).toMutableList()
+        val tools = appSettings.toolsActionOrder
+            .filter { it in known && it !in strip }.distinct().toMutableList()
+        for (id in AppSettings.DEFAULT_STRIP_ORDER.split(",")) {
+            if (strip.size >= 8) break
+            if (id in known && id !in strip && id !in tools) strip.add(id)
+        }
+        for (id in AppSettings.DEFAULT_TOOLS_ORDER.split(",")) {
+            if (id in known && id !in strip && id !in tools) tools.add(id)
+        }
+        while (strip.size < 8 && tools.isNotEmpty()) {
+            strip.add(tools.removeAt(0))
+        }
+        for (id in known) {
+            if (id !in strip && id !in tools) tools.add(id)
+        }
+        stripActionIds = strip
+        toolsActionIds = tools
+    }
+
+    private fun persistActionOrders() {
+        appSettings.stripActionOrder = stripActionIds.toList()
+        appSettings.toolsActionOrder = toolsActionIds.toList()
+    }
+
+    private fun applySlotChrome(view: View) {
+        val value = TypedValue()
+        if (theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, value, true)) {
+            view.foreground = ContextCompat.getDrawable(this, value.resourceId)
+        }
+    }
+
+    /** A strip slot view: identical circle, padding and press foreground for every action. */
+    private fun makeStripSlotView(def: ToolDef): View {
+        val density = resources.displayMetrics.density
+        val pad = (6 * density).toInt()
+        return if (def.icon != null) {
+            ImageButton(this).apply {
+                setImageResource(def.icon)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setPadding(pad, pad, pad, pad)
+                setBackgroundResource(R.drawable.tool_circle)
+                applySlotChrome(this)
+                contentDescription = def.label
+            }
+        } else {
+            TextView(this).apply {
+                text = def.symbol
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                val textPad = (4 * density).toInt()
+                setPadding(textPad, textPad, textPad, textPad)
+                setBackgroundResource(R.drawable.tool_circle)
+                applySlotChrome(this)
+                contentDescription = def.label
+            }
+        }
+    }
+
+    private fun renderStripButtons() {
+        val bar = toolbar ?: return
+        val row = bar.findViewById<ViewGroup>(R.id.tools_row) ?: return
+        val registry = buildToolRegistry()
+        row.removeAllViews()
+        stripButtons.clear()
+        stripActionIds.forEach { id ->
+            val def = registry[id] ?: return@forEach
+            val slot = makeStripSlotView(def)
+            slot.layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+            slot.setOnClickListener { performStripAction(def.id) }
+            slot.setOnLongClickListener { performStripLongClick(def.id) }
+            row.addView(slot)
+            stripButtons.add(slot)
+        }
+    }
+
+    private fun performStripAction(id: String) {
+        val def = buildToolRegistry()[id] ?: return
+        (def.stripRun ?: def.run).invoke()
+    }
+
+    private fun performStripLongClick(id: String): Boolean = when (id) {
+        "paste" -> {
+            editContextMenu(android.R.id.paste)
+            true
+        }
+        "language" -> {
+            showLanguages()
+            true
+        }
+        else -> false
+    }
+
+    /** Swaps a tools-list action with the strip slot it was dropped on (persisted). */
+    private fun swapStripWithTool(toolId: String, slotIndex: Int) {
+        val toolIndex = toolsActionIds.indexOf(toolId)
+        if (toolIndex < 0 || slotIndex !in stripActionIds.indices) return
+        val displaced = stripActionIds[slotIndex]
+        if (displaced == toolId) return
+        stripActionIds[slotIndex] = toolId
+        toolsActionIds[toolIndex] = displaced
+        persistActionOrders()
+        renderStripButtons()
+        tools?.setActions(keyboardToolActions())
+        updateAiState()
+    }
+
+    private fun startToolDrag(action: Action, source: View) {
+        val id = action.id ?: return
+        val def = buildToolRegistry()[id] ?: return
+        cleanupToolDrag()
+        dragActionId = id
+        val size = (48 * resources.displayMetrics.density).toInt()
+        val ghost = makeStripSlotView(def)
+        ghost.layoutParams = FrameLayout.LayoutParams(size, size)
+        dragLayer?.addView(ghost)
+        dragGhost = ghost
+        val location = IntArray(2)
+        source.getLocationOnScreen(location)
+        moveToolDrag(location[0] + source.width / 2f, location[1] + source.height / 2f)
+    }
+
+    private fun moveToolDrag(rawX: Float, rawY: Float) {
+        val ghost = dragGhost
+        val layer = dragLayer
+        if (ghost != null && layer != null) {
+            val location = IntArray(2)
+            layer.getLocationOnScreen(location)
+            ghost.translationX = rawX - location[0] - ghost.layoutParams.width / 2f
+            ghost.translationY = rawY - location[1] - ghost.layoutParams.height / 2f
+        }
+        var hit = -1
+        stripButtons.forEachIndexed { index, button ->
+            val rect = Rect()
+            if (button.getGlobalVisibleRect(rect) &&
+                rect.contains(rawX.toInt(), rawY.toInt())
+            ) {
+                hit = index
+            }
+        }
+        if (hit != dragHighlightSlot) {
+            stripButtons.forEachIndexed { index, button ->
+                val scale = if (index == hit) 1.18f else 1f
+                button.scaleX = scale
+                button.scaleY = scale
+            }
+            dragHighlightSlot = hit
+        }
+    }
+
+    private fun endToolDrag() {
+        val toolId = dragActionId
+        val slot = dragHighlightSlot
+        cleanupToolDrag()
+        if (toolId != null && slot in stripActionIds.indices) {
+            swapStripWithTool(toolId, slot)
+        }
+    }
+
+    private fun cancelToolDrag() = cleanupToolDrag()
+
+    private fun cleanupToolDrag() {
+        dragGhost?.let { dragLayer?.removeView(it) }
+        dragGhost = null
+        dragActionId = null
+        dragHighlightSlot = -1
+        stripButtons.forEach {
+            it.scaleX = 1f
+            it.scaleY = 1f
+        }
+    }
+
     private fun bindTools(bar: SuggestionToolbar) {
-        fun edit(action: Int) {
-            if (!inputViewActive) return
-            if (isSensitiveField && action != android.R.id.paste) {
-                bar.showMessage(getString(R.string.error_sensitive_field), isError = true)
-                return
-            }
-            autoProofSuppressed = true
-            autoProofJob?.cancel()
-            if (currentInputConnection?.performContextMenuAction(action) != true) {
-                bar.showMessage("المحرّر لا يدعم هذا الإجراء", isError = true)
-            }
-        }
-        fun keyboardToolActions(): List<Action> {
-            fun item(
-                symbol: String,
-                label: String,
-                icon: Int?,
-                detail: String,
-                group: String,
-                selected: Boolean? = null,
-                refresh: (() -> List<Action>)? = null,
-                run: () -> Unit
-            ) = Action(
-                symbol = symbol, label = label, run = run, icon = icon,
-                detail = detail, group = group, selected = selected, refresh = refresh
-            )
-
-            return listOf(
-                item("⚙", "الإعدادات", R.drawable.dataapp_ic_keyboard_settings,
-                    "النسخ الاحتياطي والقاموس والتفضيلات", "عام") {
-                    startActivity(Intent(this, com.example.smartkeyboard.ui.SettingsActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                },
-                item("文", "ترجمة", R.drawable.dataapp_ic_translation,
-                    "اختر لغة الهدف وترجم النص", "الكتابة والذكاء", run = ::showLanguages),
-                item("AI", "ذكاء اصطناعي", R.drawable.dataapp_ic_robot_keyboard,
-                    "الرد وإعادة الصياغة والاختصار وأدوات الكتابة", "الكتابة والذكاء",
-                    run = ::showAiTools),
-                item("✓", "تدقيق", R.drawable.dataapp_ic_proofread,
-                    "راجع النص مع معاينة قبل التطبيق", "الكتابة والذكاء") {
-                    startAiTask(AiTask.Proofread)
-                },
-                item("▣", "تحديد الكل", R.drawable.dataapp_ic_select_all,
-                    "تحديد نص المحرر", "تحرير النص") { edit(android.R.id.selectAll) },
-                item("✂", "قص", R.drawable.dataapp_ic_cut,
-                    "قص النص المحدد إلى الحافظة", "تحرير النص") { edit(android.R.id.cut) },
-                item("↶", "تراجع", R.drawable.dataapp_ic_undo,
-                    "التراجع عن آخر تعديل", "تحرير النص") { edit(android.R.id.undo) },
-                item("↷", "إعادة", R.drawable.dataapp_ic_redo,
-                    "إعادة آخر تعديل متراجع عنه", "تحرير النص") { edit(android.R.id.redo) },
-                item("▤", "الحافظة", R.drawable.dataapp_ic_clipboard,
-                    "النص الحالي والسجل والمثبّتات", "اللوحة والحافظة") { openClips() },
-                item("☺", "رموز تعبيرية", R.drawable.dataapp_ic_emoji,
-                    "التصنيفات والأخيرة وألوان البشرة", "اللوحة والحافظة") {
-                    setEmojiVisible(true)
-                },
-                item("◉", "إملاء صوتي", R.drawable.dataapp_ic_voice,
-                    "إدخال النص بالميكروفون", "اللوحة والحافظة", run = ::startVoiceInput),
-                item("ع", "تبديل اللغة", R.drawable.dataapp_toolbar_language,
-                    "التبديل بين العربية والإنجليزية", "اللوحة والحافظة") {
-                    handleKeyboardAction(KeyboardAction.SWITCH_LANGUAGE)
-                },
-                item("123", "صف الأرقام", null, "إظهار الأرقام أعلى الحروف",
-                    "إعدادات سريعة", appSettings.showNumberRow, refresh = { keyboardToolActions() }) {
-                    appSettings.showNumberRow = !appSettings.showNumberRow
-                },
-                item(if (appSettings.arabicNumerals) "١٢٣" else "123", "نسق الأرقام", null,
-                    if (appSettings.arabicNumerals) "الآن: الأرقام العربية ١٢٣"
-                    else "الآن: الأرقام الإنجليزية 123", "إعدادات سريعة", appSettings.arabicNumerals, refresh = { keyboardToolActions() }) {
-                    appSettings.arabicNumerals = !appSettings.arabicNumerals
-                },
-                item("≋", "اهتزاز", R.drawable.ic_kb_haptics, "اهتزاز عند الضغط",
-                    "إعدادات سريعة", appSettings.haptics, refresh = { keyboardToolActions() }) {
-                    appSettings.haptics = !appSettings.haptics
-                },
-                item("ع", "التعلم المحلي", R.drawable.ic_kb_learning,
-                    "حفظ الكلمات على الجهاز", "إعدادات سريعة", appSettings.learningEnabled, refresh = { keyboardToolActions() }) {
-                    appSettings.learningEnabled = !appSettings.learningEnabled
-                },
-                item("✦", "الاقتراحات", R.drawable.ic_kb_suggestions,
-                    "اقتراح الكلمات أثناء الكتابة", "إعدادات سريعة", appSettings.suggestionsEnabled, refresh = { keyboardToolActions() }) {
-                    appSettings.suggestionsEnabled = !appSettings.suggestionsEnabled
-                },
-                item("AI", "أدوات AI", R.drawable.ic_kb_ai,
-                    "السماح بإجراءات الذكاء الاصطناعي", "إعدادات سريعة", appSettings.aiToolsEnabled, refresh = { keyboardToolActions() }) {
-                    appSettings.aiToolsEnabled = !appSettings.aiToolsEnabled
-                },
-                item("▤", "اللصق السريع", R.drawable.ic_kb_paste,
-                    "إظهار شريحة بعد نسخ نص جديد", "إعدادات سريعة",
-                    appSettings.clipboardQuickActionEnabled, refresh = { keyboardToolActions() }) {
-                    appSettings.clipboardQuickActionEnabled = !appSettings.clipboardQuickActionEnabled
-                },
-                item("✓", "التدقيق التلقائي", R.drawable.ic_kb_proof,
-                    "التدقيق بعد علامة الترقيم", "إعدادات سريعة", appSettings.autoProofreadEnabled, refresh = { keyboardToolActions() }) {
-                    appSettings.autoProofreadEnabled = !appSettings.autoProofreadEnabled
-                }
-            )
-        }
-
-        fun openTools() {
-            showPanel("أدوات لوحة المفاتيح", 4, keyboardToolActions())
-        }
-
-        bar.findViewById<View>(R.id.tool_edit).setOnClickListener {
-            if (tools == null) openTools() else closeTools()
-        }
-        bar.findViewById<View>(R.id.tool_copy).setOnClickListener {
-            if (isSensitiveField) return@setOnClickListener copyText(null)
-            val ic = currentInputConnection ?: return@setOnClickListener
-            val text = ic.getSelectedText(0)?.toString()
-            if (!text.isNullOrEmpty()) copyText(text)
-            else if (selStart != selEnd) edit(android.R.id.copy)
-            else bar.showMessage("حدّد نصاً لنسخه.", isError = true)
-        }
-        bar.findViewById<View>(R.id.tool_paste).apply {
-            setOnClickListener { if (clipPanel == null) openClips() else closeClips() }
-            setOnLongClickListener { edit(android.R.id.paste); true }
-        }
-        bar.findViewById<View>(R.id.tool_language).setOnClickListener {
-            handleKeyboardAction(KeyboardAction.SWITCH_LANGUAGE)
-        }
-        bar.findViewById<View>(R.id.tool_emoji).setOnClickListener { setEmojiVisible(!emojiVisible) }
-        bar.findViewById<View>(R.id.tool_voice).setOnClickListener { startVoiceInput() }
-        bar.findViewById<View>(R.id.tool_proof).setOnClickListener { startAiTask(AiTask.Proofread) }
+        loadActionOrders()
+        renderStripButtons()
+        updateAiState()
     }
 
     private fun themedContext(): Context {
@@ -917,8 +1163,16 @@ class SmartKeyboardService : InputMethodService() {
 
     private fun updateAiState() {
         val enabled = canUseAi(automatic = false)
-        toolbar?.setAiToolsEnabled(enabled)
-        toolbar?.findViewById<View>(R.id.tool_proof)?.isEnabled = enabled
+        stripButtonForAction("ai")?.apply {
+            isEnabled = enabled
+            alpha = if (enabled) 1f else 0.45f
+        }
+        stripButtonForAction("proof")?.isEnabled = enabled
+    }
+
+    private fun stripButtonForAction(actionId: String): View? {
+        val index = stripActionIds.indexOf(actionId)
+        return stripButtons.getOrNull(index)
     }
 
     private fun isCurrentGeneration(generation: Long): Boolean =

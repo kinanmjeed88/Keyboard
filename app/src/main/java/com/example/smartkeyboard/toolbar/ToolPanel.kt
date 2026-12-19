@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -38,8 +39,16 @@ internal class ToolPanel(
          * is visible immediately. Null means a plain action that closes
          * the panel first (handled by the service's wrapping).
          */
-        val refresh: (() -> List<Action>)? = null
+        val refresh: (() -> List<Action>)? = null,
+        /** Stable registry id enabling drag-to-strip swapping; null items are not draggable. */
+        val id: String? = null
     )
+
+    var onActionDragStart: ((Action, View) -> Unit)? = null
+    var onActionDragMove: ((Float, Float) -> Unit)? = null
+    var onActionDragEnd: (() -> Unit)? = null
+    var onActionDragCancel: (() -> Unit)? = null
+    private var draggingAction: Action? = null
 
     private val listStyle = columns == 1
     private val content = LinearLayout(context).apply {
@@ -128,6 +137,44 @@ internal class ToolPanel(
         if (listStyle) buildList(content, actions) else buildGrid(content, actions)
     }
 
+    /** Long-press picks the item up; subsequent movement drags it (scrolling is disallowed meanwhile). */
+    private fun attachDrag(view: View, action: Action) {
+        if (action.id == null) return
+        view.setOnLongClickListener {
+            draggingAction = action
+            var parent = view.parent
+            while (parent != null) {
+                parent.requestDisallowInterceptTouchEvent(true)
+                parent = parent.parent
+            }
+            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            onActionDragStart?.invoke(action, view)
+            true
+        }
+        view.setOnTouchListener { _, event ->
+            if (draggingAction?.id != action.id) {
+                false
+            } else when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    onActionDragMove?.invoke(event.rawX, event.rawY)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    onActionDragMove?.invoke(event.rawX, event.rawY)
+                    draggingAction = null
+                    onActionDragEnd?.invoke()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    draggingAction = null
+                    onActionDragCancel?.invoke()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
     private fun onActionClicked(action: Action) {
         action.run()
         action.refresh?.invoke()?.let { setActions(it) }
@@ -172,6 +219,7 @@ internal class ToolPanel(
             .joinToString("، ")
         applyRipple(this)
         setOnClickListener { onActionClicked(action) }
+        attachDrag(this, action)
 
         addView(icon(action, 48))
         val labels = LinearLayout(context).apply {
@@ -235,6 +283,7 @@ internal class ToolPanel(
                         .joinToString("، ")
                     applyRipple(this)
                     setOnClickListener { onActionClicked(action) }
+                    attachDrag(this, action)
                     addView(icon(action, 44))
                     val labelColor = if (action.selected == false) {
                         context.getColor(R.color.preview_before)

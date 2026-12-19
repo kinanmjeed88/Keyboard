@@ -1,58 +1,72 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- جذر لوحة المفاتيح: شريط اقتراحات ثابت + حاوية الكيبورد (الوثيقة §6) -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- جذر لوحة المفاتيح: محتوى (شريط اقتراحات ثابت + حاوية الكيبورد) + طبقة سحب الأدوات فوقه -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/ime_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/kb_background"
-    android:orientation="vertical">
+    android:background="@color/kb_background">
 
-    <!-- شريط علوي ثابت الارتفاع لا يختفي عند خلو النص (الوثيقة §3.10) -->
-    <com.example.smartkeyboard.toolbar.SuggestionToolbar
-        android:id="@+id/suggestion_toolbar"
+    <LinearLayout
+        android:id="@+id/ime_content"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content" />
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
 
-    <FrameLayout
-        android:id="@+id/keyboard_container"
-        android:layout_width="match_parent"
-        android:layout_height="280dp">
-
-        <!-- لوحة المفاتيح المخصصة (Views / Custom View — القرار المعتمد §1) -->
-        <com.example.smartkeyboard.keyboard.KeyboardView
-            android:id="@+id/keyboard_view"
+        <!-- شريط علوي ثابت الارتفاع لا يختفي عند خلو النص (الوثيقة §3.10) -->
+        <com.example.smartkeyboard.toolbar.SuggestionToolbar
+            android:id="@+id/suggestion_toolbar"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="wrap_content" />
 
-        <!-- منتقي الإيموجي مع رأس رجوع ثابت (الوثيقة §3.6) -->
-        <LinearLayout
-            android:id="@+id/emoji_panel"
+        <FrameLayout
+            android:id="@+id/keyboard_container"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="@color/kb_background"
-            android:clickable="true"
-            android:orientation="vertical"
-            android:visibility="gone">
+            android:layout_height="280dp">
 
-            <include layout="@layout/view_panel_header" />
-
-            <!-- يُنشأ EmojiPickerView برمجياً بعد اكتمال تحميل EmojiCompat
-                 (SmartKeyboardService.ensureEmojiPicker) — إنشاؤه هنا مباشرة
-                 يفتح سباق تهيئة داخل مكتبة Emoji2:1.5.0 قد يُنهي التطبيق. -->
-            <FrameLayout
-                android:id="@+id/emoji_picker_container"
+            <!-- لوحة المفاتيح المخصصة (Views / Custom View — القرار المعتمد §1) -->
+            <com.example.smartkeyboard.keyboard.KeyboardView
+                android:id="@+id/keyboard_view"
                 android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_weight="1" />
-        </LinearLayout>
+                android:layout_height="match_parent" />
 
-        <!-- بطاقة معاينة قبل/بعد (الوثيقة §3.1) -->
-        <com.example.smartkeyboard.toolbar.AiPreviewCard
-            android:id="@+id/preview_card"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:layout_gravity="top"
-            android:layout_margin="8dp"
-            android:visibility="gone" />
-    </FrameLayout>
-</LinearLayout>
+            <!-- منتقي الإيموجي مع رأس رجوع ثابت (الوثيقة §3.6) -->
+            <LinearLayout
+                android:id="@+id/emoji_panel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/kb_background"
+                android:clickable="true"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <include layout="@layout/view_panel_header" />
+
+                <!-- يُنشأ EmojiPickerView برمجياً بعد اكتمال تحميل EmojiCompat
+                     (SmartKeyboardService.ensureEmojiPicker) — إنشاؤه هنا مباشرة
+                     يفتح سباق تهيئة داخل مكتبة Emoji2:1.5.0 قد يُنهي التطبيق. -->
+                <FrameLayout
+                    android:id="@+id/emoji_picker_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1" />
+            </LinearLayout>
+
+            <!-- بطاقة معاينة قبل/بعد (الوثيقة §3.1) -->
+            <com.example.smartkeyboard.toolbar.AiPreviewCard
+                android:id="@+id/preview_card"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_gravity="top"
+                android:layout_margin="8dp"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- طبقة شبح السحب: تحمل نسخة الزر المسحوب فوق الشريط العلوي أثناء الاستبدال -->
+    <FrameLayout
+        android:id="@+id/drag_layer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:focusable="false" />
+</FrameLayout>

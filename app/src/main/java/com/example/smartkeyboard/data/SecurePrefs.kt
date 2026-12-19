@@ -169,6 +169,18 @@ class AppSettings(context: Context) {
         get() = prefs.getInt("key_press_release_ms", 240).coerceIn(80, 800)
         set(value) = prefs.edit().putInt("key_press_release_ms", value.coerceIn(80, 800)).apply()
 
+    /** ترتيب إجراءات الشريط العلوي (8 خانات) — قابل للتبديل بالسحب من الأدوات. */
+    var stripActionOrder: List<String>
+        get() = prefs.getString("strip_order", DEFAULT_STRIP_ORDER)
+            ?.split(",")?.filter { it.isNotBlank() } ?: DEFAULT_STRIP_ORDER.split(",")
+        set(value) = prefs.edit().putString("strip_order", value.joinToString(",")).apply()
+
+    /** ترتيب إجراءات قائمة أدوات الكيبورد (بقية الإجراءات بعد خانات الشريط). */
+    var toolsActionOrder: List<String>
+        get() = prefs.getString("tools_order", DEFAULT_TOOLS_ORDER)
+            ?.split(",")?.filter { it.isNotBlank() } ?: DEFAULT_TOOLS_ORDER.split(",")
+        set(value) = prefs.edit().putString("tools_order", value.joinToString(",")).apply()
+
     var showNumberRow: Boolean
         get() = prefs.getBoolean("show_number_row", true)
         set(value) = prefs.edit().putBoolean("show_number_row", value).apply()
@@ -211,6 +223,13 @@ class AppSettings(context: Context) {
         clipboardQuickActionEnabled = clipboardQuickActionEnabled,
         autoProofreadEnabled = autoProofreadEnabled
     )
+
+    companion object {
+        const val DEFAULT_STRIP_ORDER = "tools,emoji,voice,copy,language,paste,proof,ai"
+        const val DEFAULT_TOOLS_ORDER =
+            "settings,translate,select_all,cut,undo,redo,number_row,numerals,haptics," +
+                "learning,suggestions,ai_enabled,clipboard_quick,auto_proofread"
+    }
 
     /** A single synchronous commit gives restore one verifiable settings generation. */
     fun restore(snapshot: AppSettingsSnapshot): Boolean = prefs.edit()
