@@ -1,6 +1,7 @@
 package com.example.smartkeyboard.toolbar
 
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
@@ -56,9 +57,21 @@ internal class ToolPanel(
     private var dragDownTimeMs = 0L
     private var dragDownX = 0f
     private var dragDownY = 0f
+    private var dragLastRawX = 0f
+    private var dragLastRawY = 0f
     private var dragActive = false
+    private val draggableViews = mutableListOf<View>()
     private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
     private val touchSlopPx: Int = ViewConfiguration.get(context).scaledTouchSlop
+    /** Beyond this travel before the pickup timeout the gesture is a scroll, not a drag. */
+    private val scrollIntentPx: Int =
+        maxOf(touchSlopPx * 3, (48 * resources.displayMetrics.density).toInt())
+
+    private val dragPickupRunnable = Runnable {
+        if (!dragActive && dragCandidateAction != null) {
+            startDragCandidate(dragLastRawX, dragLastRawY)
+        }
+    }
 
     private val listStyle = columns == 1
     private val content = LinearLayout(context).apply {
@@ -145,55 +158,84 @@ internal class ToolPanel(
     private fun rebuildContent(actions: List<Action>) {
         content.removeAllViews()
         if (listStyle) buildList(content, actions) else buildGrid(content, actions)
+        draggableViews.clear()
+        collectDraggableViews(content)
+    }
+
+    private fun collectDraggableViews(view: View) {
+        if ((view.tag as? Action)?.id != null) draggableViews.add(view)
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) collectDraggableViews(view.getChildAt(i))
+        }
     }
 
     /**
-     * Drag-to-strip is driven here, above the inner ScrollView: a press held
-     * for the long-press timeout on a tagged item turns the next move into a
-     * drag (the panel intercepts, so the ScrollView can neither steal the
-     * gesture nor cancel the pickup). Moving before the timeout keeps
-     * normal scrolling. Rows/cells carry their [Action] as their view tag.
+     * Drag-to-strip is driven here, above the inner ScrollView.
+     *
+     * Pressing a tagged item disallows ScrollView interception while pickup
+     * is pending, so slow drift during the hold cannot cancel it. At the
+     * long-press timeout the item lifts (ghost + haptic) even before any
+     * movement; travelling past a generous threshold before the timeout
+     * declares a scroll instead. Once lifted, the panel intercepts the
+     * stream and forwards raw coordinates until drop/cancel.
+     * Rows/cells carry their [Action] as their view tag.
      */
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                removeCallbacks(dragPickupRunnable)
                 dragActive = false
+                clearDragCandidate()
                 dragDownTimeMs = ev.eventTime
                 dragDownX = ev.x
                 dragDownY = ev.y
-                val hit = findActionView(this, ev.x, ev.y)
+                dragLastRawX = ev.rawX
+                dragLastRawY = ev.rawY
+                val hit = findCandidateAt(ev.rawX, ev.rawY)
                 dragCandidateView = hit
                 dragCandidateAction = (hit?.tag as? Action)?.takeIf { it.id != null }
+                if (dragCandidateAction != null) {
+                    scrollView.requestDisallowInterceptTouchEvent(true)
+                    postDelayed(dragPickupRunnable, longPressTimeoutMs)
+                }
                 return false
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!dragActive && dragCandidateAction != null) {
+                if (dragCandidateAction != null || dragActive) {
+                    dragLastRawX = ev.rawX
+                    dragLastRawY = ev.rawY
+                }
+                if (dragActive) return true
+                if (dragCandidateAction != null) {
                     if (ev.eventTime - dragDownTimeMs >= longPressTimeoutMs) {
-                        startDragCandidate(ev)
+                        startDragCandidate(ev.rawX, ev.rawY)
                         return true
                     }
                     val dx = ev.x - dragDownX
                     val dy = ev.y - dragDownY
-                    if (dx * dx + dy * dy > touchSlopPx * touchSlopPx) {
-                        // Moved before the long-press fired: this gesture is a scroll.
+                    if (dx * dx + dy * dy > scrollIntentPx * scrollIntentPx) {
+                        // Travelled far before the pickup timeout: this is a scroll.
                         clearDragCandidate()
                     }
                 }
-                return dragActive
+                return false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                if (dragActive) return true
                 clearDragCandidate()
-                return dragActive
+                return false
             }
             MotionEvent.ACTION_UP -> {
+                if (dragActive) return true
                 val heldLongEnough = ev.eventTime - dragDownTimeMs >= longPressTimeoutMs
-                if (!dragActive && dragCandidateAction != null && heldLongEnough) {
-                    startDragCandidate(ev)
-                    finishDrag(ev, cancelled = false)
-                    return true
+                return if (dragCandidateAction != null && heldLongEnough) {
+                    startDragCandidate(ev.rawX, ev.rawY)
+                    finishDrag(ev.rawX, ev.rawY, cancelled = false)
+                    true
+                } else {
+                    clearDragCandidate()
+                    false
                 }
-                clearDragCandidate()
-                return dragActive
             }
             MotionEvent.ACTION_CANCEL -> {
                 clearDragCandidate()
@@ -207,44 +249,54 @@ internal class ToolPanel(
         if (!dragActive) return super.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> onActionDragMove?.invoke(event.rawX, event.rawY)
-            MotionEvent.ACTION_UP -> finishDrag(event, cancelled = false)
+            MotionEvent.ACTION_UP -> finishDrag(event.rawX, event.rawY, cancelled = false)
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN ->
-                finishDrag(event, cancelled = true)
+                finishDrag(event.rawX, event.rawY, cancelled = true)
         }
         return true
     }
 
-    private fun startDragCandidate(ev: MotionEvent) {
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        removeCallbacks(dragPickupRunnable)
+        val wasActive = dragActive
+        dragActive = false
+        clearDragCandidate()
+        if (wasActive) onActionDragCancel?.invoke()
+    }
+
+    private fun startDragCandidate(rawX: Float, rawY: Float) {
         val action = dragCandidateAction ?: return
         val view = dragCandidateView ?: return
         dragActive = true
+        removeCallbacks(dragPickupRunnable)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         onActionDragStart?.invoke(action, view)
-        onActionDragMove?.invoke(ev.rawX, ev.rawY)
+        onActionDragMove?.invoke(rawX, rawY)
     }
 
-    private fun finishDrag(ev: MotionEvent, cancelled: Boolean) {
-        if (!cancelled) onActionDragMove?.invoke(ev.rawX, ev.rawY)
+    private fun finishDrag(rawX: Float, rawY: Float, cancelled: Boolean) {
+        if (!cancelled) onActionDragMove?.invoke(rawX, rawY)
         dragActive = false
         clearDragCandidate()
         if (cancelled) onActionDragCancel?.invoke() else onActionDragEnd?.invoke()
     }
 
     private fun clearDragCandidate() {
+        removeCallbacks(dragPickupRunnable)
+        scrollView.requestDisallowInterceptTouchEvent(false)
         dragCandidateView = null
         dragCandidateAction = null
     }
 
-    private fun findActionView(parent: View, x: Float, y: Float): View? {
-        if (parent.tag is Action) return parent
-        if (parent is ViewGroup) {
-            for (i in parent.childCount - 1 downTo 0) {
-                val child = parent.getChildAt(i)
-                if (child.visibility != VISIBLE) continue
-                val localX = x - child.left + parent.scrollX
-                val localY = y - child.top + parent.scrollY
-                if (localX < 0f || localY < 0f || localX >= child.width || localY >= child.height) continue
-                findActionView(child, localX, localY)?.let { return it }
+    /** Framework-geometry hit test over registered tagged rows/cells (scroll-safe). */
+    private fun findCandidateAt(rawX: Float, rawY: Float): View? {
+        val rect = Rect()
+        for (view in draggableViews) {
+            if (view.getGlobalVisibleRect(rect) &&
+                rect.contains(rawX.toInt(), rawY.toInt())
+            ) {
+                return view
             }
         }
         return null
