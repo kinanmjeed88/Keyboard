@@ -68,6 +68,25 @@ class SuggestionToolbar @JvmOverloads constructor(
         suggestionsRow.visibility = if (visible) VISIBLE else GONE
     }
 
+    /** Height this toolbar currently occupies in the IME layout (0 while hidden). */
+    fun visibleToolbarHeightPx(): Int =
+        if (visibility != VISIBLE) 0 else childrenHeightPx(visibleOnly = true)
+
+    /** Height occupied when shown, regardless of current visibility (editor-mode key area). */
+    fun fullToolbarHeightPx(): Int = childrenHeightPx(visibleOnly = false)
+
+    private fun childrenHeightPx(visibleOnly: Boolean): Int {
+        if (!visibleOnly && measuredHeight > 0 && visibility == VISIBLE) return measuredHeight
+        var total = 0
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            if (visibleOnly && child.visibility != VISIBLE) continue
+            val layoutHeight = child.layoutParams?.height ?: -2
+            total += if (layoutHeight >= 0) layoutHeight else child.measuredHeight
+        }
+        return total.takeIf { it > 0 } ?: measuredHeight
+    }
+
     fun setAiToolsEnabled(enabled: Boolean) {
         aiToolsButton.isEnabled = enabled
         aiToolsButton.alpha = if (enabled) 1f else 0.45f

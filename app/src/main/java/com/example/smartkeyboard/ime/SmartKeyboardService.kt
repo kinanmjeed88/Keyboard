@@ -287,9 +287,7 @@ class SmartKeyboardService : InputMethodService() {
         kv.onAction = { action -> handleKeyboardAction(action) }
         val resizeHandle: com.example.smartkeyboard.toolbar.KeyboardResizeHandle =
             tb.findViewById(R.id.keyboard_resize_handle)
-        resizeHandle.readHeightDp = {
-            (cont.height / resources.displayMetrics.density).toInt()
-        }
+        resizeHandle.readHeightDp = { resolvedConfiguredHeightDp() }
         resizeHandle.onHeightChanged = ::applyKeyboardHeight
 
         bindTools(tb)
@@ -591,22 +589,41 @@ class SmartKeyboardService : InputMethodService() {
         applyKeyboardContainerHeight()
     }
 
-    private fun baseKeyboardHeightPx(): Int {
-        val baseHeightDp = configuredKeyboardHeightDp
+    private fun resolvedConfiguredHeightDp(): Int =
+        configuredKeyboardHeightDp
             ?: prefs.getKeyboardHeightDp(resources.configuration.orientation).also {
                 configuredKeyboardHeightDp = it
             }
-        return KeyboardSurfaceLayoutPolicy.containerHeightPx(
-            keyboardHeightDp = baseHeightDp,
+
+    /** Total IME height, measured from the top icon strip (the start of the keyboard). */
+    private fun totalKeyboardHeightPx(): Int =
+        KeyboardSurfaceLayoutPolicy.totalHeightPx(
+            totalHeightDp = resolvedConfiguredHeightDp(),
             density = resources.displayMetrics.density
         )
-    }
 
-    /** Container height always equals the configured keyboard height — panels included. */
+    /** Key-area height in the main surface: total minus the full top strip. */
+    private fun mainKeysHeightPx(): Int =
+        KeyboardSurfaceLayoutPolicy.containerHeightPx(
+            totalHeightDp = resolvedConfiguredHeightDp(),
+            density = resources.displayMetrics.density,
+            toolbarHeightPx = toolbar?.fullToolbarHeightPx() ?: 0
+        )
+
+    /**
+     * The configured height starts at the top icon strip: the visible strip
+     * (icons + suggestions) is part of it, so the container below it gets
+     * total − strip. Full panels hide the strip and take the total instead,
+     * keeping the overall IME height constant in every state.
+     */
     private fun applyKeyboardContainerHeight() {
         val container = keyboardContainer ?: return
         val lp = container.layoutParams ?: return
-        lp.height = baseKeyboardHeightPx()
+        lp.height = KeyboardSurfaceLayoutPolicy.containerHeightPx(
+            totalHeightDp = resolvedConfiguredHeightDp(),
+            density = resources.displayMetrics.density,
+            toolbarHeightPx = toolbar?.visibleToolbarHeightPx() ?: 0
+        )
         container.layoutParams = lp
         container.requestLayout()
     }
@@ -621,19 +638,20 @@ class SmartKeyboardService : InputMethodService() {
         val container = keyboardContainer ?: return
         val panel = clipPanel ?: return
         val keyboardView = keyboard ?: return
-        val baseHeightPx = baseKeyboardHeightPx()
+        val totalHeightPx = totalKeyboardHeightPx()
+        val keysHeightPx = mainKeysHeightPx()
         if (active) {
-            val panelHeightPx = panel.editorModeHeightPx((baseHeightPx * 0.6f).toInt())
-            container.layoutParams.height = baseHeightPx + panelHeightPx
+            val panelHeightPx = panel.editorModeHeightPx((totalHeightPx * 0.6f).toInt())
+            container.layoutParams.height = keysHeightPx + panelHeightPx
             panel.layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, panelHeightPx, Gravity.TOP
             )
             keyboardView.layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, baseHeightPx, Gravity.BOTTOM
+                FrameLayout.LayoutParams.MATCH_PARENT, keysHeightPx, Gravity.BOTTOM
             )
             keyboardView.visibility = View.VISIBLE
         } else {
-            container.layoutParams.height = baseHeightPx
+            container.layoutParams.height = totalHeightPx
             panel.layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
             )
