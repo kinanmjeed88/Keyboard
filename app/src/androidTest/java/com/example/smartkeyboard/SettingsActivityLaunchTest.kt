@@ -1,6 +1,7 @@
 package com.example.smartkeyboard
 
 import android.content.Context
+import android.view.WindowManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -8,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.smartkeyboard.data.AppSettings
 import com.example.smartkeyboard.ui.SettingsActivity
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,6 +29,9 @@ class SettingsActivityLaunchTest {
 
     @Test
     fun launch_showsSetupSectionAndActions() {
+        val adjustMode = composeRule.activity.window.attributes.softInputMode and
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_MASK
+        assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, adjustMode)
         composeRule.onNodeWithText("إعدادات الكيبورد الذكي").assertIsDisplayed()
         composeRule.onNodeWithText("إعداد الكيبورد").assertIsDisplayed()
         composeRule.onNodeWithText("تفعيل الكيبورد").assertIsDisplayed()

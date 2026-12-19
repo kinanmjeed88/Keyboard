@@ -77,6 +77,7 @@ class SmartKeyboardService : InputMethodService() {
     private var keyboard: KeyboardView? = null
     private var keyboardContainer: FrameLayout? = null
     private var configuredKeyboardHeightDp: Int? = null
+    private var panelUsesToolbarSpace = false
     private var emojiPicker: EmojiPickerView? = null
     private var emojiPanel: View? = null
     private var lastEmojiPickerWidth = -1
@@ -337,11 +338,12 @@ class SmartKeyboardService : InputMethodService() {
         // The app's own setup/settings text fields are not the typing surface; avoid showing
         // keyboard suggestions and quick actions over those screens while the IME stays open.
         val editingInsideKeyboardApp = currentEditorInfo?.packageName == packageName
-        val overlayOpen = editingInsideKeyboardApp || tools != null || emojiVisible ||
-            clipPanel != null || voicePanel != null || previewCard?.visibility == View.VISIBLE
-        val showToolbar = !overlayOpen
+        val fullPanelOpen = tools != null || emojiVisible || clipPanel != null ||
+            voicePanel != null || previewCard?.visibility == View.VISIBLE
+        val showToolbar = !editingInsideKeyboardApp && !fullPanelOpen
+        panelUsesToolbarSpace = fullPanelOpen
         toolbar?.setSuggestionStripVisible(showToolbar)
-        applyKeyboardContainerHeight(toolbarVisible = showToolbar)
+        applyKeyboardContainerHeight(expandForPanel = fullPanelOpen)
     }
 
     private fun closeTools() {
@@ -576,12 +578,11 @@ class SmartKeyboardService : InputMethodService() {
         if (persist) {
             prefs.setKeyboardHeightDp(resources.configuration.orientation, configuredKeyboardHeightDp!!)
         }
-        applyKeyboardContainerHeight(toolbarVisible = toolbar?.visibility == View.VISIBLE)
+        applyKeyboardContainerHeight(expandForPanel = panelUsesToolbarSpace)
     }
 
-    /** When the toolbar is hidden, grow the input surface by the exact removed height.
-     * This keeps its bottom edge fixed and lets every panel rise into the vacated toolbar area. */
-    private fun applyKeyboardContainerHeight(toolbarVisible: Boolean) {
+    /** Full panels grow by the toolbar's measured height; ordinary text fields keep normal keys. */
+    private fun applyKeyboardContainerHeight(expandForPanel: Boolean) {
         val container = keyboardContainer ?: return
         val baseHeightDp = configuredKeyboardHeightDp
             ?: prefs.getKeyboardHeightDp(resources.configuration.orientation).also {
@@ -591,7 +592,7 @@ class SmartKeyboardService : InputMethodService() {
         lp.height = KeyboardSurfaceLayoutPolicy.containerHeightPx(
             keyboardHeightDp = baseHeightDp,
             density = resources.displayMetrics.density,
-            toolbarVisible = toolbarVisible,
+            expandForPanel = expandForPanel,
             toolbarHeightPx = toolbar?.visibleToolbarHeightPx() ?: 0
         )
         container.layoutParams = lp
