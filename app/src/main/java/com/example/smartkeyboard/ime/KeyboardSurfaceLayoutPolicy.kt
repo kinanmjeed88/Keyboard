@@ -1,15 +1,15 @@
 package com.example.smartkeyboard.ime
 
-/** Maintains the same bottom edge and total IME footprint when the top toolbar is hidden. */
+/** Expands full-screen panels into the toolbar's space while preserving the IME bottom edge. */
 internal object KeyboardSurfaceLayoutPolicy {
     fun containerHeightPx(
         keyboardHeightDp: Int,
         density: Float,
-        toolbarVisible: Boolean,
+        expandForPanel: Boolean,
         toolbarHeightPx: Int
     ): Int {
         val keyboardPx = (keyboardHeightDp.coerceIn(180, 420) * density).toInt()
-        val toolbarPx = if (toolbarVisible) 0 else toolbarHeightPx.coerceAtLeast(0)
+        val toolbarPx = if (expandForPanel) toolbarHeightPx.coerceAtLeast(0) else 0
         return (keyboardPx + toolbarPx).coerceAtLeast(1)
     }
 }
