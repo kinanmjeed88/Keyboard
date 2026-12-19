@@ -89,6 +89,12 @@ class KeyboardView @JvmOverloads constructor(
             if (field != value) { field = value; rebuild() }
         }
 
+    /** حركة اندفاع الزر للخلف عند الضغط ورجوعه بعد الرفع. */
+    var keyPressAnimationEnabled: Boolean = true
+
+    /** مدة رجوع الزر بعد الضغط بالملي ثانية. */
+    var keyPressReleaseDurationMs: Int = 240
+
     private var pageLetters = true
     private var symbolsShifted = false
     private val shiftController = ShiftController()
@@ -134,6 +140,10 @@ class KeyboardView @JvmOverloads constructor(
 
     // ——— حالة اللمس ———
     private var pressed: PlacedKey? = null
+    private var animKey: PlacedKey? = null
+    private var animScale = 1f
+    private var animStartMs = 0L
+    private var animReleasing = false
     private var spaceDownX = 0f
     private var spaceSwiped = false
     private var suppressUpCommit = false
@@ -143,6 +153,12 @@ class KeyboardView @JvmOverloads constructor(
     private var backspaceRepeated = false
 
     private val longPressRunnable = Runnable { showSecondaryPopup() }
+
+    private val pressFrameRunnable = object : Runnable {
+        override fun run() {
+            advancePressAnimation()
+        }
+    }
 
     private val backspaceRepeatRunnable = object : Runnable {
         override fun run() {
@@ -292,7 +308,14 @@ class KeyboardView @JvmOverloads constructor(
         for (pk in placed) {
             val k = pk.key
             val r = pk.visual
-            val isPressed = pk === pressed
+            val isPressed = pk === pressed || pk === animKey
+            val animateThis = keyPressAnimationEnabled && pk === animKey && animScale != 1f
+            if (animateThis) {
+                canvas.save()
+                canvas.translate(r.centerX(), r.centerY())
+                canvas.scale(animScale, animScale)
+                canvas.translate(-r.centerX(), -r.centerY())
+            }
             paint.color = when {
                 k.isAccent && isPressed -> colors.accentPressed
                 k.isAccent -> colors.accent
@@ -317,8 +340,7 @@ class KeyboardView @JvmOverloads constructor(
                 canvas.translate(r.centerX() - side / 2, r.centerY() - side / 2)
                 globe.draw(canvas)
                 canvas.restore()
-                continue
-            }
+            } else {
             val base = min(r.height() * 0.50f, r.width() * 0.62f)
             val size = if (k.label.length > 2) base * 0.70f else base
             textPaint.textSize = size.coerceAtLeast(9f * density)
@@ -326,6 +348,8 @@ class KeyboardView @JvmOverloads constructor(
             if (measured > r.width() * 0.9f) textPaint.textSize *= r.width() * 0.9f / measured
             val textY = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
             canvas.drawText(k.label, r.centerX(), textY, textPaint)
+            }
+            if (animateThis) canvas.restore()
         }
     }
 
@@ -348,6 +372,7 @@ class KeyboardView @JvmOverloads constructor(
                 spaceSwiped = false
                 spaceDownX = event.x
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                startPressAnimation(key)
                 when (key.key.kind) {
                     Layouts.Kind.BACKSPACE -> {
                         backspaceConsumedOnDown = true
@@ -365,6 +390,7 @@ class KeyboardView @JvmOverloads constructor(
             MotionEvent.ACTION_POINTER_DOWN -> {
                 // A second finger cancels the gesture rather than creating ghost keys.
                 cancelKeyCallbacks()
+                cancelPressAnimation()
                 pressed = null
                 suppressUpCommit = true
                 invalidate()
@@ -394,7 +420,9 @@ class KeyboardView @JvmOverloads constructor(
                 backspaceConsumedOnDown = false
                 backspaceRepeated = false
                 pressed = over
+                if (over == null) releasePressAnimation()
                 if (over != null) {
+                    startPressAnimation(over)
                     when (over.key.kind) {
                         Layouts.Kind.BACKSPACE ->
                             postDelayed(backspaceRepeatRunnable, BACKSPACE_REPEAT_DELAY_MS)
@@ -410,6 +438,7 @@ class KeyboardView @JvmOverloads constructor(
             MotionEvent.ACTION_POINTER_UP -> {
                 if (event.getPointerId(event.actionIndex) == activePointerId) {
                     cancelKeyCallbacks()
+                    cancelPressAnimation()
                     pressed = null
                     activePointerId = -1
                     suppressUpCommit = true
@@ -421,6 +450,7 @@ class KeyboardView @JvmOverloads constructor(
             MotionEvent.ACTION_UP -> {
                 cancelKeyCallbacks()
                 val key = pressed
+                if (key != null) releasePressAnimation()
                 pressed = null
                 activePointerId = -1
                 invalidate()
@@ -449,6 +479,7 @@ class KeyboardView @JvmOverloads constructor(
 
             MotionEvent.ACTION_CANCEL -> {
                 cancelKeyCallbacks()
+                cancelPressAnimation()
                 pressed = null
                 activePointerId = -1
                 backspaceConsumedOnDown = false
@@ -459,6 +490,64 @@ class KeyboardView @JvmOverloads constructor(
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun easeOutQuad(t: Float): Float = 1f - (1f - t) * (1f - t)
+
+    private fun startPressAnimation(key: PlacedKey) {
+        if (!keyPressAnimationEnabled) {
+            cancelPressAnimation()
+            return
+        }
+        animKey = key
+        animReleasing = false
+        animStartMs = SystemClock.uptimeMillis()
+        animScale = 1f
+        removeCallbacks(pressFrameRunnable)
+        post(pressFrameRunnable)
+    }
+
+    private fun releasePressAnimation() {
+        if (!keyPressAnimationEnabled || animKey == null) {
+            animKey = null
+            animScale = 1f
+            return
+        }
+        animReleasing = true
+        animStartMs = SystemClock.uptimeMillis()
+        removeCallbacks(pressFrameRunnable)
+        post(pressFrameRunnable)
+    }
+
+    private fun cancelPressAnimation() {
+        removeCallbacks(pressFrameRunnable)
+        animKey = null
+        animScale = 1f
+        animReleasing = false
+    }
+
+    private fun advancePressAnimation() {
+        if (animKey == null) return
+        val elapsed = SystemClock.uptimeMillis() - animStartMs
+        if (!animReleasing) {
+            val t = (elapsed.toFloat() / PRESS_IN_MS).coerceIn(0f, 1f)
+            animScale = 1f + (PRESSED_SCALE - 1f) * easeOutQuad(t)
+            invalidate()
+            if (t < 1f) postDelayed(pressFrameRunnable, 16L)
+            // At full press the key stays dipped while the finger is down.
+        } else {
+            val duration = keyPressReleaseDurationMs.coerceIn(1, 10_000)
+            val t = (elapsed.toFloat() / duration).coerceIn(0f, 1f)
+            animScale = PRESSED_SCALE + (1f - PRESSED_SCALE) * easeOutQuad(t)
+            invalidate()
+            if (t < 1f) {
+                postDelayed(pressFrameRunnable, 16L)
+            } else {
+                animKey = null
+                animScale = 1f
+                invalidate()
+            }
+        }
     }
 
     private fun cancelKeyCallbacks() {
@@ -476,11 +565,12 @@ class KeyboardView @JvmOverloads constructor(
         val density = resources.displayMetrics.density
         val pad = (8 * density).toInt()
         val requestedColumns = key.key.secondaryColumns
-        val columns = (if (requestedColumns > 0) requestedColumns else min(options.size, 5))
+        val baseColumns = (if (requestedColumns > 0) requestedColumns else min(options.size, 5))
             .coerceIn(1, options.size)
         val availableWidth = (width - 2 * pad).coerceAtLeast(1)
-        val cellWidth = min((52 * density).toInt(), availableWidth / columns).coerceAtLeast(1)
-        val cellHeight = (48 * density).toInt()
+        // Cells hug their letter (two-space padding), so only the column count adapts to fit.
+        val fitColumns = (availableWidth / (44 * density).toInt().coerceAtLeast(1)).coerceAtLeast(1)
+        val columns = min(baseColumns, fitColumns).coerceIn(1, options.size)
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             // Option rows use the same physical order as their source list.
@@ -514,7 +604,7 @@ class KeyboardView @JvmOverloads constructor(
                         onKeyOutput?.invoke(output)
                     }
                 }
-                row.addView(tv, LinearLayout.LayoutParams(cellWidth, cellHeight))
+                row.addView(tv, LinearLayout.LayoutParams(-2, -2))
             }
             content.addView(row)
         }
@@ -540,7 +630,9 @@ class KeyboardView @JvmOverloads constructor(
         }
         popup = win
         val location = IntArray(2)
-        getLocationOnScreen(location)
+        // Window-relative coordinates: showAtLocation positions inside the IME window,
+        // so the card lands directly above the pressed key (not offset by the window).
+        getLocationInWindow(location)
         val gap = (4 * density).roundToInt()
         val maxX = (resources.displayMetrics.widthPixels - popupW).coerceAtLeast(0)
         val popupX = (location[0] + key.visual.centerX() - popupW / 2f)
@@ -565,12 +657,15 @@ class KeyboardView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         cancelKeyCallbacks()
+        cancelPressAnimation()
         activePointerId = -1
         dismissPopup()
         super.onDetachedFromWindow()
     }
 
     companion object {
+        private const val PRESS_IN_MS = 70f
+        private const val PRESSED_SCALE = 0.92f
         private const val LONG_PRESS_MS = 400L
         private const val BACKSPACE_REPEAT_DELAY_MS = 400L
         private const val BACKSPACE_REPEAT_MS = 60L

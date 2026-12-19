@@ -161,6 +161,10 @@ class SmartKeyboardService : InputMethodService() {
                 prefs.getKeyboardHeightDp(resources.configuration.orientation), false
             )
             "haptics" -> keyboard?.isHapticFeedbackEnabled = appSettings.haptics
+            "key_press_animation", "key_press_release_ms" -> {
+                keyboard?.keyPressAnimationEnabled = appSettings.keyPressAnimationEnabled
+                keyboard?.keyPressReleaseDurationMs = appSettings.keyPressReleaseDurationMs
+            }
             "show_number_row" -> keyboard?.showNumberRow = appSettings.showNumberRow
             "arabic_numerals" -> keyboard?.arabicNumerals = appSettings.arabicNumerals
             "theme_mode" -> if (keyboard != null) setInputView(onCreateInputView())
@@ -288,6 +292,8 @@ class SmartKeyboardService : InputMethodService() {
         card.onVisibilityChanged = { updateSuggestionStripVisibility() }
 
         kv.isHapticFeedbackEnabled = appSettings.haptics
+        kv.keyPressAnimationEnabled = appSettings.keyPressAnimationEnabled
+        kv.keyPressReleaseDurationMs = appSettings.keyPressReleaseDurationMs
         kv.language = currentLang
         kv.setKeyboardLocale(currentLocale)
         kv.showNumberRow = appSettings.showNumberRow

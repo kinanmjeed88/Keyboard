@@ -159,6 +159,16 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("haptics", true)
         set(value) = prefs.edit().putBoolean("haptics", value).apply()
 
+    /** حركة اندفاع المفاتيح للخلف عند الضغط (تعمل افتراضيًا). */
+    var keyPressAnimationEnabled: Boolean
+        get() = prefs.getBoolean("key_press_animation", true)
+        set(value) = prefs.edit().putBoolean("key_press_animation", value).apply()
+
+    /** مدة رجوع الزر بعد الضغط بالملي ثانية (80–800). */
+    var keyPressReleaseDurationMs: Int
+        get() = prefs.getInt("key_press_release_ms", 240).coerceIn(80, 800)
+        set(value) = prefs.edit().putInt("key_press_release_ms", value.coerceIn(80, 800)).apply()
+
     var showNumberRow: Boolean
         get() = prefs.getBoolean("show_number_row", true)
         set(value) = prefs.edit().putBoolean("show_number_row", value).apply()

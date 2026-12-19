@@ -150,7 +150,8 @@ class SuggestionToolbar @JvmOverloads constructor(
             val suggestion = buildChip(suggestionText, onClick = {
                 onSuggestionSelected?.invoke(suggestionText)
             }).apply {
-                textSize = 14f
+                textSize = 18f
+                includeFontPadding = false
                 minWidth = dp(40)
                 contentDescription = suggestionText
             }

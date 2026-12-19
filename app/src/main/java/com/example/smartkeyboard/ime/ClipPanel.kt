@@ -51,7 +51,7 @@ internal class ClipPanel(
     private val strip = LinearLayout(context).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setBackgroundColor(context.getColor(R.color.toolbar_bg))
+        setBackgroundResource(R.drawable.bg_clipboard_strip)
     }
     private val countView = TextView(context).apply {
         textSize = 12f
@@ -66,7 +66,6 @@ internal class ClipPanel(
         gravity = Gravity.CENTER
         setTextColor(context.getColor(R.color.kb_key_special_label))
         setPadding(pad, 0, pad, 0)
-        minHeight = (36 * resources.displayMetrics.density).toInt()
         isClickable = true
         isFocusable = true
         applyStripRipple(this)
@@ -79,7 +78,6 @@ internal class ClipPanel(
         gravity = Gravity.CENTER
         setTextColor(context.getColor(R.color.kb_key_special_label))
         setPadding(pad / 2, 0, pad, 0)
-        minHeight = (36 * resources.displayMetrics.density).toInt()
         isClickable = true
         isFocusable = true
         applyStripRipple(this)
@@ -99,7 +97,7 @@ internal class ClipPanel(
         strip.addView(countView, LayoutParams(0, -2, 1f))
         strip.addView(clearRecentView, LayoutParams(-2, -1))
         strip.addView(clearAllView, LayoutParams(-2, -1))
-        addView(strip, LayoutParams(-1, dp(36)))
+        addView(strip, LayoutParams(-1, dp(32)).apply { setMargins(pad, dp(2), pad, dp(2)) })
         addView(scrollView, LayoutParams(-1, 0, 1f))
         history.onChange = { post { render() } }
         render()
