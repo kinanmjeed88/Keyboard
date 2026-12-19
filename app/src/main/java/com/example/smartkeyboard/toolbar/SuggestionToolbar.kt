@@ -87,6 +87,13 @@ class SuggestionToolbar @JvmOverloads constructor(
         return total.takeIf { it > 0 } ?: measuredHeight
     }
 
+    /** Icons row only (used while the tools panel is open so its items can be dragged onto the strip). */
+    fun setIconsOnlyVisible() {
+        suggestionStripEnabled = true
+        visibility = VISIBLE
+        suggestionsRow.visibility = GONE
+    }
+
     fun setAiToolsEnabled(enabled: Boolean) {
         aiToolsButton.isEnabled = enabled
         aiToolsButton.alpha = if (enabled) 1f else 0.45f
