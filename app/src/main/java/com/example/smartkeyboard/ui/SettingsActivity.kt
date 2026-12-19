@@ -571,7 +571,7 @@ private fun SettingsScreen(
                 )
 
                 Text(
-                    "ارتفاع الكيبورد: ${heightDp.toInt()}dp (180–420)",
+                    "ارتفاع الكيبورد الكلي من شريط الأيقونات: ${heightDp.toInt()}dp (180–420)",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )

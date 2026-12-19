@@ -4,27 +4,43 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class KeyboardSurfaceLayoutPolicyTest {
+
     @Test
-    fun containerHeightAlwaysEqualsKeyboardHeight() {
-        // Panels share the exact keyboard height — no toolbar expansion anywhere.
-        assertEquals(750, KeyboardSurfaceLayoutPolicy.containerHeightPx(
-            keyboardHeightDp = 250, density = 3f
+    fun totalHeightIsMeasuredFromTopIconStrip() {
+        assertEquals(840, KeyboardSurfaceLayoutPolicy.totalHeightPx(
+            totalHeightDp = 280, density = 3f
         ))
-        assertEquals(540, KeyboardSurfaceLayoutPolicy.containerHeightPx(
-            keyboardHeightDp = 180, density = 3f
+        assertEquals(540, KeyboardSurfaceLayoutPolicy.totalHeightPx(
+            totalHeightDp = 180, density = 3f
         ))
     }
 
     @Test
-    fun heightPolicyClampsKeyboardSettingAndNeverReturnsZero() {
-        assertEquals(180, KeyboardSurfaceLayoutPolicy.containerHeightPx(
-            keyboardHeightDp = 1, density = 1f
+    fun containerSubtractsVisibleStripButPanelsTakeFullTotal() {
+        // Main surface: 280dp total - 71dp strip (icons + suggestions) = 209dp of keys.
+        assertEquals(627, KeyboardSurfaceLayoutPolicy.containerHeightPx(
+            totalHeightDp = 280, density = 3f, toolbarHeightPx = 213
         ))
-        assertEquals(420, KeyboardSurfaceLayoutPolicy.containerHeightPx(
-            keyboardHeightDp = 500, density = 1f
+        // Full panel: strip hidden (0px), so the panel takes the whole total —
+        // the overall IME height never changes between states.
+        assertEquals(840, KeyboardSurfaceLayoutPolicy.containerHeightPx(
+            totalHeightDp = 280, density = 3f, toolbarHeightPx = 0
+        ))
+    }
+
+    @Test
+    fun heightPolicyClampsSettingAndNeverReturnsZero() {
+        assertEquals(180, KeyboardSurfaceLayoutPolicy.totalHeightPx(
+            totalHeightDp = 1, density = 1f
+        ))
+        assertEquals(420, KeyboardSurfaceLayoutPolicy.totalHeightPx(
+            totalHeightDp = 500, density = 1f
         ))
         assertEquals(1, KeyboardSurfaceLayoutPolicy.containerHeightPx(
-            keyboardHeightDp = 180, density = 0f
+            totalHeightDp = 180, density = 0f, toolbarHeightPx = 0
+        ))
+        assertEquals(1, KeyboardSurfaceLayoutPolicy.containerHeightPx(
+            totalHeightDp = 180, density = 1f, toolbarHeightPx = 9999
         ))
     }
 }
