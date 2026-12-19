@@ -608,7 +608,7 @@ private fun SettingsScreen(
                     value = keyPressReleaseMs,
                     onValueChange = { keyPressReleaseMs = it },
                     onValueChangeFinished = {
-                        settings.keyPressReleaseDurationMs = it.toInt()
+                        settings.keyPressReleaseDurationMs = keyPressReleaseMs.toInt()
                     },
                     enabled = keyPressAnimationEnabled,
                     valueRange = 80f..800f,
