@@ -39,7 +39,7 @@ class SecurePrefs(context: Context) {
     )
 
     var historyEnabled: Boolean
-        get() = prefs.getBoolean("history_enabled", false)
+        get() = prefs.getBoolean("history_enabled", true)
         set(value) = prefs.edit().putBoolean("history_enabled", value).apply()
 
     val clipData: String

@@ -76,6 +76,7 @@ class SmartKeyboardService : InputMethodService() {
     private var toolbar: SuggestionToolbar? = null
     private var keyboard: KeyboardView? = null
     private var keyboardContainer: FrameLayout? = null
+    private var configuredKeyboardHeightDp: Int? = null
     private var emojiPicker: EmojiPickerView? = null
     private var emojiPanel: View? = null
     private var lastEmojiPickerWidth = -1
@@ -338,7 +339,9 @@ class SmartKeyboardService : InputMethodService() {
         val editingInsideKeyboardApp = currentEditorInfo?.packageName == packageName
         val overlayOpen = editingInsideKeyboardApp || tools != null || emojiVisible ||
             clipPanel != null || voicePanel != null || previewCard?.visibility == View.VISIBLE
-        toolbar?.setSuggestionStripVisible(!overlayOpen)
+        val showToolbar = !overlayOpen
+        toolbar?.setSuggestionStripVisible(showToolbar)
+        applyKeyboardContainerHeight(toolbarVisible = showToolbar)
     }
 
     private fun closeTools() {
@@ -569,15 +572,30 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     private fun applyKeyboardHeight(dp: Int, persist: Boolean) {
+        configuredKeyboardHeightDp = dp.coerceIn(180, 420)
+        if (persist) {
+            prefs.setKeyboardHeightDp(resources.configuration.orientation, configuredKeyboardHeightDp!!)
+        }
+        applyKeyboardContainerHeight(toolbarVisible = toolbar?.visibility == View.VISIBLE)
+    }
+
+    /** When the toolbar is hidden, grow the input surface by the exact removed height.
+     * This keeps its bottom edge fixed and lets every panel rise into the vacated toolbar area. */
+    private fun applyKeyboardContainerHeight(toolbarVisible: Boolean) {
         val container = keyboardContainer ?: return
-        val density = resources.displayMetrics.density
+        val baseHeightDp = configuredKeyboardHeightDp
+            ?: prefs.getKeyboardHeightDp(resources.configuration.orientation).also {
+                configuredKeyboardHeightDp = it
+            }
         val lp = container.layoutParams ?: return
-        lp.height = (dp * density).toInt().coerceAtLeast(1)
+        lp.height = KeyboardSurfaceLayoutPolicy.containerHeightPx(
+            keyboardHeightDp = baseHeightDp,
+            density = resources.displayMetrics.density,
+            toolbarVisible = toolbarVisible,
+            toolbarHeightPx = toolbar?.visibleToolbarHeightPx() ?: 0
+        )
         container.layoutParams = lp
         container.requestLayout()
-        if (persist) {
-            prefs.setKeyboardHeightDp(resources.configuration.orientation, dp)
-        }
     }
 
     // ————————————————— دورة الحياة —————————————————
