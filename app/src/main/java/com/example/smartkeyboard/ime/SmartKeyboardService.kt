@@ -3,6 +3,7 @@ package com.example.smartkeyboard.ime
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
@@ -99,6 +100,8 @@ class SmartKeyboardService : InputMethodService() {
     private var dragGhost: View? = null
     private var dragActionId: String? = null
     private var dragHighlightSlot: Int = -1
+    /** Tool held in tap-to-swap selection; tapping a strip slot swaps with it. */
+    private var pendingSwapToolId: String? = null
     private var configuredKeyboardHeightDp: Int? = null
     private var emojiPicker: EmojiPickerView? = null
     private var emojiPickerContainer: FrameLayout? = null
@@ -381,6 +384,7 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     private fun closeTools() {
+        setPendingSwap(null)
         tools?.let { keyboardContainer?.removeView(it) }
         tools = null
         updateSuggestionStripVisibility()
@@ -402,6 +406,7 @@ class SmartKeyboardService : InputMethodService() {
         panel.onActionDragMove = { rawX, rawY -> moveToolDrag(rawX, rawY) }
         panel.onActionDragEnd = { endToolDrag() }
         panel.onActionDragCancel = { cancelToolDrag() }
+        panel.onActionSelectionTap = { action -> handleSelectionTap(action) }
         tools = panel
         container.addView(panel, FrameLayout.LayoutParams(-1, -1))
         updateSuggestionStripVisibility()
@@ -688,6 +693,10 @@ class SmartKeyboardService : InputMethodService() {
         return if (def.icon != null) {
             ImageButton(this).apply {
                 setImageResource(def.icon)
+                // Uniform white glyphs: several strip icons are blue/gray on
+                // the blue circle (language, proofread, settings strokes) and
+                // were effectively invisible without the old XML white tint.
+                imageTintList = ColorStateList.valueOf(Color.WHITE)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 setPadding(pad, pad, pad, pad)
                 setBackgroundResource(R.drawable.tool_circle)
@@ -728,8 +737,38 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     private fun performStripAction(id: String) {
+        val pending = pendingSwapToolId
+        if (pending != null) {
+            val slot = stripActionIds.indexOf(id)
+            setPendingSwap(null)
+            if (slot >= 0) swapStripWithTool(pending, slot)
+            return
+        }
         val def = buildToolRegistry()[id] ?: return
         (def.stripRun ?: def.run).invoke()
+    }
+
+    /** Tap-to-swap selection state: highlighted tool cell + glowing strip slots. */
+    private fun setPendingSwap(id: String?) {
+        pendingSwapToolId = id
+        tools?.setSelectedActionId(id)
+        refreshStripPendingChrome()
+    }
+
+    private fun refreshStripPendingChrome() {
+        val accent = ContextCompat.getColor(this, R.color.kb_accent)
+        val glow = android.graphics.drawable.ColorDrawable(
+            Color.argb(80, Color.red(accent), Color.green(accent), Color.blue(accent))
+        )
+        stripButtons.forEach { button ->
+            if (pendingSwapToolId != null) button.foreground = glow else applySlotChrome(button)
+        }
+    }
+
+    /** While a tool is selected, tapping tools moves/clears the selection instead of running them. */
+    private fun handleSelectionTap(action: Action) {
+        val id = action.id ?: return
+        setPendingSwap(if (id == pendingSwapToolId) null else id)
     }
 
     private fun performStripLongClick(id: String): Boolean = when (id) {
@@ -808,7 +847,12 @@ class SmartKeyboardService : InputMethodService() {
         val slot = dragHighlightSlot
         cleanupToolDrag()
         if (toolId != null && slot in stripActionIds.indices) {
+            setPendingSwap(null)
             swapStripWithTool(toolId, slot)
+        } else if (toolId != null) {
+            // Released off the strip (or long-press-and-release): keep the tool
+            // selected so simply tapping a strip button completes the swap.
+            setPendingSwap(toolId)
         }
     }
 
