@@ -284,6 +284,8 @@ private fun SettingsScreen(
     var aiToolsEnabled by remember { mutableStateOf(settings.aiToolsEnabled) }
     var clipboardQuickActionEnabled by remember { mutableStateOf(settings.clipboardQuickActionEnabled) }
     var autoProofreadEnabled by remember { mutableStateOf(settings.autoProofreadEnabled) }
+    var keyPressAnimationEnabled by remember { mutableStateOf(settings.keyPressAnimationEnabled) }
+    var keyPressReleaseMs by remember { mutableStateOf(settings.keyPressReleaseDurationMs.toFloat()) }
     var clipboardHistoryEnabled by remember { mutableStateOf(secure.historyEnabled) }
     androidx.compose.runtime.DisposableEffect(settings) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -294,6 +296,8 @@ private fun SettingsScreen(
             aiToolsEnabled = settings.aiToolsEnabled
             clipboardQuickActionEnabled = settings.clipboardQuickActionEnabled
             autoProofreadEnabled = settings.autoProofreadEnabled
+            keyPressAnimationEnabled = settings.keyPressAnimationEnabled
+            keyPressReleaseMs = settings.keyPressReleaseDurationMs.toFloat()
         }
         settings.observe(listener)
         onDispose { settings.stopObserving(listener) }
@@ -585,6 +589,29 @@ private fun SettingsScreen(
                         )
                     },
                     valueRange = 180f..420f,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                SettingsSwitchRow(
+                    label = "تأثير ضغط المفاتيح (اندفاع للخلف)",
+                    checked = keyPressAnimationEnabled,
+                    onCheckedChange = {
+                        keyPressAnimationEnabled = it
+                        settings.keyPressAnimationEnabled = it
+                    }
+                )
+                Text(
+                    "سرعة رجوع الزر بعد الضغط: ${keyPressReleaseMs.toInt()}ms",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Slider(
+                    value = keyPressReleaseMs,
+                    onValueChange = { keyPressReleaseMs = it },
+                    onValueChangeFinished = {
+                        settings.keyPressReleaseDurationMs = it.toInt()
+                    },
+                    enabled = keyPressAnimationEnabled,
+                    valueRange = 80f..800f,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
