@@ -1,7 +1,9 @@
 package com.example.smartkeyboard.toolbar
 
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.ColorDrawable
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
@@ -52,6 +54,10 @@ internal class ToolPanel(
     var onActionDragMove: ((Float, Float) -> Unit)? = null
     var onActionDragEnd: (() -> Unit)? = null
     var onActionDragCancel: (() -> Unit)? = null
+    var onActionSelectionTap: ((Action) -> Unit)? = null
+    private var selectedActionId: String? = null
+    private var selectedViewRef: View? = null
+    private var selectedPrevForeground: android.graphics.drawable.Drawable? = null
     private var dragCandidateView: View? = null
     private var dragCandidateAction: Action? = null
     private var dragDownTimeMs = 0L
@@ -156,10 +162,14 @@ internal class ToolPanel(
     }
 
     private fun rebuildContent(actions: List<Action>) {
+        val keepSelection = selectedActionId
+        selectedViewRef = null
+        selectedPrevForeground = null
         content.removeAllViews()
         if (listStyle) buildList(content, actions) else buildGrid(content, actions)
         draggableViews.clear()
         collectDraggableViews(content)
+        if (keepSelection != null) setSelectedActionId(keepSelection)
     }
 
     private fun collectDraggableViews(view: View) {
@@ -302,7 +312,27 @@ internal class ToolPanel(
         return null
     }
 
+    /** Highlights the selected tool cell (tap-to-swap); null clears the highlight. */
+    fun setSelectedActionId(id: String?) {
+        selectedActionId = id
+        selectedViewRef?.let { it.foreground = selectedPrevForeground }
+        selectedViewRef = null
+        selectedPrevForeground = null
+        if (id == null) return
+        val target = draggableViews.firstOrNull { (it.tag as? Action)?.id == id } ?: return
+        selectedViewRef = target
+        selectedPrevForeground = target.foreground
+        val accent = context.getColor(R.color.kb_accent)
+        target.foreground = ColorDrawable(
+            Color.argb(90, Color.red(accent), Color.green(accent), Color.blue(accent))
+        )
+    }
+
     private fun onActionClicked(action: Action) {
+        if (selectedActionId != null && action.id != null) {
+            onActionSelectionTap?.invoke(action)
+            return
+        }
         action.run()
         action.refresh?.invoke()?.let { setActions(it) }
     }
