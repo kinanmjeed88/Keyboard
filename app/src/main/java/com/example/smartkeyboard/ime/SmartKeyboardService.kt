@@ -760,6 +760,8 @@ class SmartKeyboardService : InputMethodService() {
 
     private fun startToolDrag(action: Action, source: View) {
         val id = action.id ?: return
+        // Guarantee the strip is laid out and visible as the drop target.
+        updateSuggestionStripVisibility()
         val def = buildToolRegistry()[id] ?: return
         cleanupToolDrag()
         dragActionId = id
@@ -783,12 +785,12 @@ class SmartKeyboardService : InputMethodService() {
             ghost.translationY = rawY - location[1] - ghost.layoutParams.height / 2f
         }
         var hit = -1
+        val dropPad = (8 * resources.displayMetrics.density).toInt()
         stripButtons.forEachIndexed { index, button ->
             val rect = Rect()
-            if (button.getGlobalVisibleRect(rect) &&
-                rect.contains(rawX.toInt(), rawY.toInt())
-            ) {
-                hit = index
+            if (button.getGlobalVisibleRect(rect)) {
+                rect.inset(-dropPad, -dropPad)
+                if (rect.contains(rawX.toInt(), rawY.toInt())) hit = index
             }
         }
         if (hit != dragHighlightSlot) {

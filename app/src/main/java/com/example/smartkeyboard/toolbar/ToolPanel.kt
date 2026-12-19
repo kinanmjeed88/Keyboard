@@ -5,8 +5,11 @@ import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -48,7 +51,14 @@ internal class ToolPanel(
     var onActionDragMove: ((Float, Float) -> Unit)? = null
     var onActionDragEnd: (() -> Unit)? = null
     var onActionDragCancel: (() -> Unit)? = null
-    private var draggingAction: Action? = null
+    private var dragCandidateView: View? = null
+    private var dragCandidateAction: Action? = null
+    private var dragDownTimeMs = 0L
+    private var dragDownX = 0f
+    private var dragDownY = 0f
+    private var dragActive = false
+    private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
+    private val touchSlopPx: Int = ViewConfiguration.get(context).scaledTouchSlop
 
     private val listStyle = columns == 1
     private val content = LinearLayout(context).apply {
@@ -137,42 +147,107 @@ internal class ToolPanel(
         if (listStyle) buildList(content, actions) else buildGrid(content, actions)
     }
 
-    /** Long-press picks the item up; subsequent movement drags it (scrolling is disallowed meanwhile). */
-    private fun attachDrag(view: View, action: Action) {
-        if (action.id == null) return
-        view.setOnLongClickListener {
-            draggingAction = action
-            var parent = view.parent
-            while (parent != null) {
-                parent.requestDisallowInterceptTouchEvent(true)
-                parent = parent.parent
+    /**
+     * Drag-to-strip is driven here, above the inner ScrollView: a press held
+     * for the long-press timeout on a tagged item turns the next move into a
+     * drag (the panel intercepts, so the ScrollView can neither steal the
+     * gesture nor cancel the pickup). Moving before the timeout keeps
+     * normal scrolling. Rows/cells carry their [Action] as their view tag.
+     */
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                dragActive = false
+                dragDownTimeMs = ev.eventTime
+                dragDownX = ev.x
+                dragDownY = ev.y
+                val hit = findActionView(this, ev.x, ev.y)
+                dragCandidateView = hit
+                dragCandidateAction = (hit?.tag as? Action)?.takeIf { it.id != null }
+                return false
             }
-            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            onActionDragStart?.invoke(action, view)
-            true
+            MotionEvent.ACTION_MOVE -> {
+                if (!dragActive && dragCandidateAction != null) {
+                    if (ev.eventTime - dragDownTimeMs >= longPressTimeoutMs) {
+                        startDragCandidate(ev)
+                        return true
+                    }
+                    val dx = ev.x - dragDownX
+                    val dy = ev.y - dragDownY
+                    if (dx * dx + dy * dy > touchSlopPx * touchSlopPx) {
+                        // Moved before the long-press fired: this gesture is a scroll.
+                        clearDragCandidate()
+                    }
+                }
+                return dragActive
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                clearDragCandidate()
+                return dragActive
+            }
+            MotionEvent.ACTION_UP -> {
+                val heldLongEnough = ev.eventTime - dragDownTimeMs >= longPressTimeoutMs
+                if (!dragActive && dragCandidateAction != null && heldLongEnough) {
+                    startDragCandidate(ev)
+                    finishDrag(ev, cancelled = false)
+                    return true
+                }
+                clearDragCandidate()
+                return dragActive
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                clearDragCandidate()
+                return dragActive
+            }
+            else -> return dragActive
         }
-        view.setOnTouchListener { _, event ->
-            if (draggingAction?.id != action.id) {
-                false
-            } else when (event.actionMasked) {
-                MotionEvent.ACTION_MOVE -> {
-                    onActionDragMove?.invoke(event.rawX, event.rawY)
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    onActionDragMove?.invoke(event.rawX, event.rawY)
-                    draggingAction = null
-                    onActionDragEnd?.invoke()
-                    true
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    draggingAction = null
-                    onActionDragCancel?.invoke()
-                    true
-                }
-                else -> false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!dragActive) return super.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> onActionDragMove?.invoke(event.rawX, event.rawY)
+            MotionEvent.ACTION_UP -> finishDrag(event, cancelled = false)
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN ->
+                finishDrag(event, cancelled = true)
+        }
+        return true
+    }
+
+    private fun startDragCandidate(ev: MotionEvent) {
+        val action = dragCandidateAction ?: return
+        val view = dragCandidateView ?: return
+        dragActive = true
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        onActionDragStart?.invoke(action, view)
+        onActionDragMove?.invoke(ev.rawX, ev.rawY)
+    }
+
+    private fun finishDrag(ev: MotionEvent, cancelled: Boolean) {
+        if (!cancelled) onActionDragMove?.invoke(ev.rawX, ev.rawY)
+        dragActive = false
+        clearDragCandidate()
+        if (cancelled) onActionDragCancel?.invoke() else onActionDragEnd?.invoke()
+    }
+
+    private fun clearDragCandidate() {
+        dragCandidateView = null
+        dragCandidateAction = null
+    }
+
+    private fun findActionView(parent: View, x: Float, y: Float): View? {
+        if (parent.tag is Action) return parent
+        if (parent is ViewGroup) {
+            for (i in parent.childCount - 1 downTo 0) {
+                val child = parent.getChildAt(i)
+                if (child.visibility != VISIBLE) continue
+                val localX = x - child.left + parent.scrollX
+                val localY = y - child.top + parent.scrollY
+                if (localX < 0f || localY < 0f || localX >= child.width || localY >= child.height) continue
+                findActionView(child, localX, localY)?.let { return it }
             }
         }
+        return null
     }
 
     private fun onActionClicked(action: Action) {
@@ -219,7 +294,7 @@ internal class ToolPanel(
             .joinToString("، ")
         applyRipple(this)
         setOnClickListener { onActionClicked(action) }
-        attachDrag(this, action)
+        tag = action
 
         addView(icon(action, 48))
         val labels = LinearLayout(context).apply {
@@ -283,7 +358,7 @@ internal class ToolPanel(
                         .joinToString("، ")
                     applyRipple(this)
                     setOnClickListener { onActionClicked(action) }
-                    attachDrag(this, action)
+                    tag = action
                     addView(icon(action, 44))
                     val labelColor = if (action.selected == false) {
                         context.getColor(R.color.preview_before)
