@@ -1,5 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.FileInputStream
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -8,6 +10,42 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
     // لا يُطبَّق org.jetbrains.kotlin.android هنا: AGP 9 يوفر Kotlin مدمجاً
+}
+
+// ——— توقيع نسخة الإصدار (Release Signing) ———
+// يُقرأ التوقيع من متغيرات البيئة أولاً (في CI تأتي من GitHub Secrets:
+// KEYSTORE_FILE / KEYSTORE_STORE_PASSWORD / KEYSTORE_KEY_ALIAS /
+// KEYSTORE_KEY_PASSWORD)، وإلا من ملف keystore.properties في جذر المشروع
+// (محلياً، وهو مستثنى من Git — انظر keystore.properties.example).
+// المسارات النسبية في keystore.properties تُحلّ نسبةً إلى جذر المشروع.
+// إذا غابت أي قيمة (بناء محلي بلا إعداد توقيع، أو PR من Fork بلا أسرار)،
+// يبقى بناء release غير موقّع كما كان سابقاً بدل أن ينكسر البناء.
+val keystoreProps = Properties().apply {
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.isFile) {
+        FileInputStream(propsFile).use { load(it) }
+    }
+}
+
+fun signingValue(envName: String, propertyName: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty(propertyName)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signingValue("KEYSTORE_FILE", "storeFile")
+    ?.let { rootProject.file(it) }
+val releaseStorePassword = signingValue("KEYSTORE_STORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingValue("KEYSTORE_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingValue("KEYSTORE_KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = releaseStoreFile?.isFile == true &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
+if (!hasReleaseSigning) {
+    logger.warn(
+        "Release signing not configured (env KEYSTORE_* / keystore.properties) — " +
+            "release APK will be unsigned."
+    )
 }
 
 android {
@@ -23,8 +61,24 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = releaseStoreFile
+                // الملف المُسلَّم من CI بلا امتداد .jks بالضرورة، فنحدّد النوع صراحةً.
+                storeType = "PKCS12"
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             // المرحلة الخامسة من الوثيقة §4: R8/ProGuard
             isMinifyEnabled = true
             isShrinkResources = true

@@ -11,4 +11,9 @@
 *.apk
 *.aab
 *.keystore
+*.jks
 !debug.keystore
+# توقيع Release: ملف المفاتيح وإعداداته محلياً فقط — لا يُرفعان إلى Git أبداً
+# (في CI يأتي المخزن من سرّ KEYSTORE_BASE64)
+/release.keystore
+/keystore.properties

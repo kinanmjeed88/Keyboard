@@ -37,10 +37,49 @@ jobs:
       - name: Set up Gradle (with cache)
         uses: gradle/actions/setup-gradle@v6
 
+      # توقيع Release: يُفكّ ترميز السرّ KEYSTORE_BASE64 (ملف المخزن بصيغة Base64)
+      # إلى ملف مؤقت خارج مساحة العمل، وتُمرَّر كلمات المرور والاسم المستعار
+      # كمتغيرات بيئة يقرأها app/build.gradle.kts. بدون السرّ يُبنى Release غير موقّع.
+      - name: Prepare release signing keystore from secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "KEYSTORE_BASE64 secret is not set — release APK will be built unsigned."
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/signing"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing/release.keystore"
+          chmod 600 "$RUNNER_TEMP/signing/release.keystore"
+          {
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/signing/release.keystore"
+            echo "KEYSTORE_STORE_PASSWORD=$KEYSTORE_STORE_PASSWORD"
+            echo "KEYSTORE_KEY_ALIAS=$KEYSTORE_KEY_ALIAS"
+            echo "KEYSTORE_KEY_PASSWORD=$KEYSTORE_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+          echo "Release signing keystore decoded from KEYSTORE_BASE64 secret."
+
       - name: Build debug/release APKs and run unit tests
         run: |
           set -o pipefail
           ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest --stacktrace 2>&1 | tee build-output.log
+
+      # إثبات التوقيع في السجل: بصمة شهادة Release (تتطابق مع KEYSTORE_BASE64)
+      - name: Verify release APK signature
+        if: success()
+        run: |
+          if [ -z "${KEYSTORE_FILE:-}" ]; then
+            echo "No signing keystore configured — skipping signature verification."
+            exit 0
+          fi
+          set -euo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          APKSIGNER=$(command -v apksigner || ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner | sort -V | tail -n 1)
+          echo "Release APK: $APK"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       # قناة رؤية الأخطاء: سطور الخطأ تُنشر كتعليقات (Annotations) تُقرأ عبر واجهة Checks API
       - name: Publish failure details
@@ -90,6 +129,14 @@ jobs:
         with:
           name: smart-keyboard-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      - name: Upload release APK
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smart-keyboard-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: ignore
 
   smoke:
     name: Emulator Launch Smoke Test
