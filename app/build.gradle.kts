@@ -130,6 +130,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    // EmojiCompat يُستخدم مباشرة في SmartKeyboardService (فحص جاهزية التحميل
+    // قبل إنشاء المنتقي)، وهو من مكتبة emoji2 المنفصلة وغير مكشوفة للمستهلك
+    // عبر emojipicker — لذا تُصرَّح الاعتمادية مباشرة بنفس الإصدار.
+    implementation("androidx.emoji2:emoji2:1.5.0")
     implementation("androidx.emoji2:emoji2-emojipicker:1.5.0")
     implementation("androidx.room:room-runtime:2.8.3")
     implementation("androidx.room:room-ktx:2.8.3")

@@ -36,13 +36,14 @@
 
             <include layout="@layout/view_panel_header" />
 
-            <androidx.emoji2.emojipicker.EmojiPickerView
-                android:id="@+id/emoji_picker"
+            <!-- يُنشأ EmojiPickerView برمجياً بعد اكتمال تحميل EmojiCompat
+                 (SmartKeyboardService.ensureEmojiPicker) — إنشاؤه هنا مباشرة
+                 يفتح سباق تهيئة داخل مكتبة Emoji2:1.5.0 قد يُنهي التطبيق. -->
+            <FrameLayout
+                android:id="@+id/emoji_picker_container"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_weight="1"
-                app:emojiGridColumns="8"
-                xmlns:app="http://schemas.android.com/apk/res-auto" />
+                android:layout_weight="1" />
         </LinearLayout>
 
         <!-- بطاقة معاينة قبل/بعد (الوثيقة §3.1) -->

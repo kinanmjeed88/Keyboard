@@ -5,12 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import androidx.core.view.doOnLayout
 import androidx.emoji2.emojipicker.EmojiPickerView
+import androidx.emoji2.text.EmojiCompat
 import com.example.smartkeyboard.R
 import com.example.smartkeyboard.ai.AiProvider
 import com.example.smartkeyboard.ai.AiTask
@@ -79,6 +82,8 @@ class SmartKeyboardService : InputMethodService() {
     private var configuredKeyboardHeightDp: Int? = null
     private var panelUsesToolbarSpace = false
     private var emojiPicker: EmojiPickerView? = null
+    private var emojiPickerContainer: FrameLayout? = null
+    private var emojiPickerCreationPending = false
     private var emojiPanel: View? = null
     private var lastEmojiPickerWidth = -1
     private var lastEmojiPickerHeight = -1
@@ -246,7 +251,7 @@ class SmartKeyboardService : InputMethodService() {
         val tb: SuggestionToolbar = view.findViewById(R.id.suggestion_toolbar)
         val kv: KeyboardView = view.findViewById(R.id.keyboard_view)
         val cont: FrameLayout = view.findViewById(R.id.keyboard_container)
-        val emoji: EmojiPickerView = view.findViewById(R.id.emoji_picker)
+        val pickerContainer: FrameLayout = view.findViewById(R.id.emoji_picker_container)
         val emojiPanelView: View = view.findViewById(R.id.emoji_panel)
         val card: AiPreviewCard = view.findViewById(R.id.preview_card)
 
@@ -256,7 +261,8 @@ class SmartKeyboardService : InputMethodService() {
         toolbar = tb
         keyboard = kv
         keyboardContainer = cont
-        emojiPicker = emoji
+        emojiPicker = null
+        emojiPickerContainer = pickerContainer
         emojiPanel = emojiPanelView
         lastEmojiPickerWidth = -1
         lastEmojiPickerHeight = -1
@@ -303,15 +309,11 @@ class SmartKeyboardService : InputMethodService() {
         card.onCopy = { lastAiResult?.let { copyText(it) } }
         card.onRegenerate = { currentTask?.let { startAiTask(it, currentTarget) } }
 
-        emoji.setRecentEmojiProvider(KeyboardRecentEmojiProvider(emoji.context))
-        emoji.setOnEmojiPickedListener { item ->
-            commitKeyText(item.emoji, triggerAutoProof = false)
-        }
-
         applyKeyboardHeight(
             prefs.getKeyboardHeightDp(resources.configuration.orientation),
             persist = false
         )
+        ensureEmojiPicker()
         setEmojiVisible(false)
         updateEditorPolicy(currentEditorInfo)
         updateAiState()
@@ -1142,7 +1144,70 @@ class SmartKeyboardService : InputMethodService() {
         emojiPicker?.visibility = View.VISIBLE
         emojiPanel?.visibility = if (visible) View.VISIBLE else View.GONE
         updateSuggestionStripVisibility()
-        if (visible) refreshEmojiGridAfterLayout()
+        if (visible) {
+            ensureEmojiPicker()
+            refreshEmojiGridAfterLayout()
+        }
+    }
+
+    // ——— إنشاء منتقي الإيموجي بعد اكتمال تحميل EmojiCompat ———
+    // EmojiPickerView في emoji2-emojipicker:1.5.0 يُسجّل ردّاً (InitCallback)
+    // عند إنشائه ما دام تحميل EmojiCompat جارياً، ويصل ذلك الردّ بعد عمل خلفي
+    // إلى محوّله الداخلي bodyAdapter قبل إنشائه إذا اكتمل تحميل EmojiCompat
+    // قبل تحميل قائمة الإيموجي المدمجة وعرضها لأول مرة — انهيار من نوع
+    // UninitializedPropertyAccessException (سباق توقيت أُصلح في المكتبة لاحقاً
+    // ولم يصل 1.5.0). إنشاء المنتقي فقط في حالة LOAD_STATE_SUCCEEDED (أو عند
+    // غياب/فشل EmojiCompat) يعني أن المكتبة لا تُسجّل ذلك الردّ أصلاً،
+    // فينعدم السباق انعداماً تاماً.
+    private fun ensureEmojiPicker() {
+        if (emojiPicker != null || emojiPickerCreationPending) return
+        val container = emojiPickerContainer ?: return
+        val compatReady = !EmojiCompat.isConfigured() ||
+            EmojiCompat.get().loadState == EmojiCompat.LOAD_STATE_SUCCEEDED
+        if (compatReady) {
+            createEmojiPickerIfNeeded(container)
+            return
+        }
+        emojiPickerCreationPending = true
+        EmojiCompat.get().registerInitCallback(object : EmojiCompat.InitCallback() {
+            override fun onInitialized() {
+                Handler(Looper.getMainLooper()).post { onEmojiCompatReady(container) }
+            }
+
+            override fun onFailed(throwable: Throwable?) {
+                // بلا EmojiCompat يعمل المنتقي بقائمة الإيموجي المدمجة،
+                // كما في مسار «غير مُهيأ» أصلاً.
+                Handler(Looper.getMainLooper()).post { onEmojiCompatReady(container) }
+            }
+        })
+    }
+
+    private fun onEmojiCompatReady(container: FrameLayout) {
+        emojiPickerCreationPending = false
+        if (emojiPickerContainer === container) {
+            createEmojiPickerIfNeeded(container)
+            if (emojiVisible) refreshEmojiGridAfterLayout()
+        } else {
+            // تغيّرت واجهة الإدخال أثناء التحميل — أكمل الإنشاء في الحاوية الحالية
+            ensureEmojiPicker()
+        }
+    }
+
+    private fun createEmojiPickerIfNeeded(container: FrameLayout) {
+        if (emojiPicker != null) return
+        val picker = EmojiPickerView(container.context).apply {
+            emojiGridColumns = EMOJI_GRID_COLUMNS
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        picker.setRecentEmojiProvider(KeyboardRecentEmojiProvider(picker.context))
+        picker.setOnEmojiPickedListener { item ->
+            commitKeyText(item.emoji, triggerAutoProof = false)
+        }
+        container.addView(picker)
+        emojiPicker = picker
     }
 
     private fun refreshEmojiGridAfterLayout() {
@@ -1565,5 +1630,6 @@ class SmartKeyboardService : InputMethodService() {
     companion object {
         private const val MAX_SUGGESTIONS = SuggestionToolbar.MAX_SUGGESTIONS
         private const val AUTO_PROOF_DELAY_MS = 1200L
+        private const val EMOJI_GRID_COLUMNS = 8
     }
 }

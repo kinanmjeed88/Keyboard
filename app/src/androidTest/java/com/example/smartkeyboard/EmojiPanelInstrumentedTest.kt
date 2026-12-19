@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.emoji2.emojipicker.EmojiPickerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -31,27 +32,32 @@ class EmojiPanelInstrumentedTest {
 
     @Test
     fun pickerUsesReferenceSizedColumnsAndProviderSurvivesReload() {
-        instrumentation.runOnMainSync {
-            val prefs = context.getSharedPreferences("keyboard_emoji_recents", Context.MODE_PRIVATE)
-            prefs.edit().clear().commit()
-            try {
+        val prefs = context.getSharedPreferences("keyboard_emoji_recents", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        try {
+            var container: FrameLayout? = null
+            instrumentation.runOnMainSync {
                 val ime = LayoutInflater.from(context).inflate(R.layout.ime_layout, null)
-                val picker = ime.findViewById<EmojiPickerView>(R.id.emoji_picker)
-                assertEquals(8, picker.emojiGridColumns)
-
-                val provider = KeyboardRecentEmojiProvider(context)
-                assertEquals(
-                    RecentEmojiPolicy.STARTER_EMOJIS,
-                    runBlocking { provider.getRecentEmojiList() }
-                )
-                provider.recordSelection("🚀")
-                val reloaded = KeyboardRecentEmojiProvider(context)
-                val visible = runBlocking { reloaded.getRecentEmojiList() }
-                assertEquals(listOf("🚀"), visible)
-                assertFalse(visible.contains("😀"))
-            } finally {
-                prefs.edit().clear().commit()
+                container = ime.findViewById(R.id.emoji_picker_container)
             }
+            val service = SmartKeyboardService()
+            setServiceField(service, "emojiPickerContainer", checkNotNull(container))
+            invokeEnsureEmojiPicker(service)
+            val picker = awaitEmojiPicker(service)
+            assertEquals(8, picker.emojiGridColumns)
+
+            val provider = KeyboardRecentEmojiProvider(context)
+            assertEquals(
+                RecentEmojiPolicy.STARTER_EMOJIS,
+                runBlocking { provider.getRecentEmojiList() }
+            )
+            provider.recordSelection("🚀")
+            val reloaded = KeyboardRecentEmojiProvider(context)
+            val visible = runBlocking { reloaded.getRecentEmojiList() }
+            assertEquals(listOf("🚀"), visible)
+            assertFalse(visible.contains("😀"))
+        } finally {
+            prefs.edit().clear().commit()
         }
     }
 
@@ -59,21 +65,23 @@ class EmojiPanelInstrumentedTest {
     fun serviceRebuildsEmojiContentAfterThePickerHasARealLayout() {
         val scenario = ActivityScenario.launch(SettingsActivity::class.java)
         var service: SmartKeyboardService? = null
-        lateinit var picker: EmojiPickerView
         try {
             scenario.onActivity { activity ->
                 val content = activity.findViewById<ViewGroup>(android.R.id.content)
                 val root = LayoutInflater.from(activity).inflate(R.layout.ime_layout, content, false)
-                picker = root.findViewById(R.id.emoji_picker)
+                val container = root.findViewById<FrameLayout>(R.id.emoji_picker_container)
                 val panel = root.findViewById<View>(R.id.emoji_panel)
                 panel.visibility = View.VISIBLE
                 content.addView(root)
 
                 service = SmartKeyboardService().also {
                     setServiceField(it, "emojiPanel", panel)
-                    setServiceField(it, "emojiPicker", picker)
+                    setServiceField(it, "emojiPickerContainer", container)
                 }
             }
+            val svc = checkNotNull(service)
+            invokeEnsureEmojiPicker(svc)
+            val picker = awaitEmojiPicker(svc)
             awaitPickerState(picker, "initial emoji layout") {
                 it.childCount > 0 && it.width > 0 && it.height > 0
             }
@@ -84,7 +92,7 @@ class EmojiPanelInstrumentedTest {
                 val refresh = SmartKeyboardService::class.java
                     .getDeclaredMethod("refreshEmojiGridAfterLayout")
                     .apply { isAccessible = true }
-                refresh.invoke(checkNotNull(service))
+                refresh.invoke(svc)
             }
             awaitPickerState(picker, "emoji adapter refresh") {
                 it.childCount > 0 && it.getChildAt(0) !== previousContent
@@ -101,6 +109,29 @@ class EmojiPanelInstrumentedTest {
         }
     }
 
+    private fun invokeEnsureEmojiPicker(service: SmartKeyboardService) {
+        instrumentation.runOnMainSync {
+            SmartKeyboardService::class.java
+                .getDeclaredMethod("ensureEmojiPicker")
+                .apply { isAccessible = true }
+                .invoke(service)
+        }
+    }
+
+    private fun awaitEmojiPicker(service: SmartKeyboardService): EmojiPickerView {
+        val deadline = SystemClock.uptimeMillis() + 15_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            instrumentation.waitForIdleSync()
+            var picker: EmojiPickerView? = null
+            instrumentation.runOnMainSync {
+                picker = getServiceField(service, "emojiPicker") as? EmojiPickerView
+            }
+            picker?.let { return it }
+            SystemClock.sleep(50)
+        }
+        throw AssertionError("Timed out waiting for emoji picker creation")
+    }
+
     private fun awaitPickerState(
         picker: EmojiPickerView,
         description: String,
@@ -115,6 +146,12 @@ class EmojiPanelInstrumentedTest {
             SystemClock.sleep(50)
         }
         throw AssertionError("Timed out waiting for $description")
+    }
+
+    private fun getServiceField(service: SmartKeyboardService, name: String): Any? {
+        val field = SmartKeyboardService::class.java.getDeclaredField(name)
+        field.isAccessible = true
+        return field.get(service)
     }
 
     private fun setServiceField(service: SmartKeyboardService, name: String, value: Any) {
