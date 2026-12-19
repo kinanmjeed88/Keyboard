@@ -1,5 +1,8 @@
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.FileInputStream
+import java.util.Properties
+import org.gradle.api.GradleException
 
 plugins {
     id("com.android.application")
@@ -8,6 +11,53 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
     // لا يُطبَّق org.jetbrains.kotlin.android هنا: AGP 9 يوفر Kotlin مدمجاً
+}
+
+// ——— توقيع نسخة الإصدار (Release Signing) ———
+// يُقرأ التوقيع من متغيرات البيئة أولاً (في CI تأتي من GitHub Secrets:
+// KEYSTORE_FILE / KEYSTORE_STORE_PASSWORD / KEYSTORE_KEY_ALIAS /
+// KEYSTORE_KEY_PASSWORD)، وإلا من ملف keystore.properties في جذر المشروع
+// (محلياً، وهو مستثنى من Git — انظر keystore.properties.example).
+// المسارات النسبية في keystore.properties تُحلّ نسبةً إلى جذر المشروع.
+// التوقيع الرسمي إلزامي وحصري لبناء release: لا يوجد release غير موقّع إطلاقاً
+// (انظر فحص taskGraph أدناه — بدونه يفشل بناء Release فوراً).
+val keystoreProps = Properties().apply {
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.isFile) {
+        FileInputStream(propsFile).use { load(it) }
+    }
+}
+
+fun signingValue(envName: String, propertyName: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty(propertyName)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signingValue("KEYSTORE_FILE", "storeFile")
+    ?.let { rootProject.file(it) }
+val releaseStorePassword = signingValue("KEYSTORE_STORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingValue("KEYSTORE_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingValue("KEYSTORE_KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = releaseStoreFile?.isFile == true &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
+// التوقيع الرسمي إلزامي وحصري: عند تجهيز مخطط التنفيذ (قبل تنفيذ أي مهمة)،
+// إن طُلبت مهمة Release ولم تُضبط بيانات التوقيع كاملةً يفشل البناء فوراً.
+// بناء Debug واختبارات الوحدة لا تتطلب التوقيع الرسمي (توقيع Debug الافتراضي)
+// فتبقى عاملة كالمعتاد محلياً وفي CI.
+gradle.taskGraph.whenReady {
+    val releaseSigningTasks = setOf(
+        "assembleRelease", "bundleRelease", "packageRelease", "installRelease"
+    )
+    val wantsRelease = allTasks.any { it.name in releaseSigningTasks }
+    if (wantsRelease && !hasReleaseSigning) {
+        throw GradleException(
+            "Release signing is REQUIRED but not configured — unsigned release builds are not allowed. " +
+                "Set KEYSTORE_FILE, KEYSTORE_STORE_PASSWORD, KEYSTORE_KEY_ALIAS, KEYSTORE_KEY_PASSWORD " +
+                "(GitHub Secrets in CI; locally keystore.properties — see keystore.properties.example)."
+        )
+    }
 }
 
 android {
@@ -23,8 +73,24 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = releaseStoreFile
+                // الملف المُسلَّم من CI بلا امتداد .jks بالضرورة، فنحدّد النوع صراحةً.
+                storeType = "PKCS12"
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             // المرحلة الخامسة من الوثيقة §4: R8/ProGuard
             isMinifyEnabled = true
             isShrinkResources = true

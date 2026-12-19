@@ -37,10 +37,84 @@ jobs:
       - name: Set up Gradle (with cache)
         uses: gradle/actions/setup-gradle@v6
 
+      # توقيع Release الرسمي — إلزامي وحصري: يُفكّ ترميز السرّ KEYSTORE_BASE64
+      # (ملف المخزن بصيغة Base64) إلى ملف مؤقت خارج مساحة العمل، وتُمرَّر كلمات
+      # المرور والاسم المستعار كمتغيرات بيئة يقرأها app/build.gradle.kts.
+      # غياب أي سرّ يُفشل المهمة فوراً — لا يوجد بناء Release غير موقّع.
+      - name: Prepare release signing keystore from secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # النسخ واللصق (خصوصاً من الجوال) قد يُدخل مسافات أو أسطراً زائدة — ننظّفها أولاً
+          trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; s="${s%"${s##*[![:space:]]}"}"; printf '%s' "$s"; }
+          KEYSTORE_STORE_PASSWORD="$(trim "$KEYSTORE_STORE_PASSWORD")"
+          KEYSTORE_KEY_ALIAS="$(trim "$KEYSTORE_KEY_ALIAS")"
+          KEYSTORE_KEY_PASSWORD="$(trim "$KEYSTORE_KEY_PASSWORD")"
+          KEYSTORE_BASE64_CLEAN="$(printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]')"
+
+          MISSING=""
+          if [ -z "$KEYSTORE_BASE64_CLEAN" ]; then MISSING="${MISSING} KEYSTORE_BASE64"; fi
+          if [ -z "$KEYSTORE_STORE_PASSWORD" ]; then MISSING="${MISSING} KEYSTORE_STORE_PASSWORD"; fi
+          if [ -z "$KEYSTORE_KEY_ALIAS" ]; then MISSING="${MISSING} KEYSTORE_KEY_ALIAS"; fi
+          if [ -z "$KEYSTORE_KEY_PASSWORD" ]; then MISSING="${MISSING} KEYSTORE_KEY_PASSWORD"; fi
+          if [ -n "$MISSING" ]; then
+            echo "::error::Official release signing is required, but these secrets are missing:${MISSING}"
+            echo "Add KEYSTORE_BASE64, KEYSTORE_STORE_PASSWORD, KEYSTORE_KEY_ALIAS and KEYSTORE_KEY_PASSWORD under Settings > Secrets and variables > Actions, then re-run this workflow."
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/signing"
+          KS="$RUNNER_TEMP/signing/release.keystore"
+          # فكّ الترميز مع فشل صريح ومفهوم عند أي قيمة غير صالحة أو مبتورة
+          if ! printf '%s' "$KEYSTORE_BASE64_CLEAN" | base64 -d > "$KS"; then
+            echo "::error::KEYSTORE_BASE64 is not valid Base64 (${#KEYSTORE_BASE64_CLEAN} chars after trimming whitespace) - it was probably truncated while copying. Re-copy the full value with the copy button, update the secret, then re-run."
+            exit 1
+          fi
+          if [ ! -s "$KS" ]; then
+            echo "::error::Decoded keystore is empty - KEYSTORE_BASE64 does not contain a keystore file."
+            exit 1
+          fi
+          # التحقق أن الملف مخزن PKCS12 سليم يُفتح بكلمة مرور المخزن ويحتوي الاسم المستعار
+          export KEYSTORE_STORE_PASSWORD
+          if ! openssl pkcs12 -in "$KS" -passin env:KEYSTORE_STORE_PASSWORD -nokeys -clcerts -out /dev/null 2>/dev/null; then
+            echo "::error::Decoded keystore ($(stat -c%s "$KS") bytes) does not open with KEYSTORE_STORE_PASSWORD - the Base64 value is corrupted or truncated, or the store-password secret does not match this keystore. Re-copy the full KEYSTORE_BASE64 value and verify KEYSTORE_STORE_PASSWORD, then re-run."
+            exit 1
+          fi
+          if ! openssl pkcs12 -in "$KS" -passin env:KEYSTORE_STORE_PASSWORD -nocerts -nodes 2>/dev/null | grep -qF "friendlyName: $KEYSTORE_KEY_ALIAS"; then
+            echo "::error::Keystore opens with the store password but has no key under the KEYSTORE_KEY_ALIAS alias - check that secret's value."
+            exit 1
+          fi
+          chmod 600 "$KS"
+          {
+            echo "KEYSTORE_FILE=$KS"
+            echo "KEYSTORE_STORE_PASSWORD=$KEYSTORE_STORE_PASSWORD"
+            echo "KEYSTORE_KEY_ALIAS=$KEYSTORE_KEY_ALIAS"
+            echo "KEYSTORE_KEY_PASSWORD=$KEYSTORE_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+          echo "Release signing keystore decoded and verified: ${#KEYSTORE_BASE64_CLEAN} base64 chars -> $(stat -c%s "$KS") bytes, store password OK, alias OK."
+
       - name: Build debug/release APKs and run unit tests
         run: |
           set -o pipefail
           ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest --stacktrace 2>&1 | tee build-output.log
+
+      # إثبات التوقيع في السجل: بصمة شهادة Release (تتطابق مع KEYSTORE_BASE64)
+      - name: Verify release APK signature
+        if: success()
+        run: |
+          if [ -z "${KEYSTORE_FILE:-}" ]; then
+            echo "::error::KEYSTORE_FILE is not set — the release APK would be unsigned. Signing is mandatory."
+            exit 1
+          fi
+          set -euo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          APKSIGNER=$(command -v apksigner || ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner | sort -V | tail -n 1)
+          echo "Release APK: $APK"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       # قناة رؤية الأخطاء: سطور الخطأ تُنشر كتعليقات (Annotations) تُقرأ عبر واجهة Checks API
       - name: Publish failure details
@@ -90,6 +164,14 @@ jobs:
         with:
           name: smart-keyboard-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      - name: Upload release APK
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smart-keyboard-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: ignore
 
   smoke:
     name: Emulator Launch Smoke Test
