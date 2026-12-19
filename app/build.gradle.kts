@@ -134,6 +134,11 @@ dependencies {
     // قبل إنشاء المنتقي)، وهو من مكتبة emoji2 المنفصلة وغير مكشوفة للمستهلك
     // عبر emojipicker — لذا تُصرَّح الاعتمادية مباشرة بنفس الإصدار.
     implementation("androidx.emoji2:emoji2:1.5.0")
+    // خط إيموجي مدمج في التطبيق: إيموجي حديثة تعمل على كل الهواتف دون اتصال
+    // ودون الاعتماد على مزوّد خطوط قابل للتنزيل (Google Play services).
+    // تضمين هذه المكتبة يُعطّل EmojiCompatInitializer التلقائي، وتُهيأ
+    // EmojiCompat يدوياً في SmartKeyboardApp.
+    implementation("androidx.emoji2:emoji2-bundled:1.5.0")
     implementation("androidx.emoji2:emoji2-emojipicker:1.5.0")
     implementation("androidx.room:room-runtime:2.8.3")
     implementation("androidx.room:room-ktx:2.8.3")

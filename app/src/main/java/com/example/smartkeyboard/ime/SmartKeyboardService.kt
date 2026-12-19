@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -80,7 +81,6 @@ class SmartKeyboardService : InputMethodService() {
     private var keyboard: KeyboardView? = null
     private var keyboardContainer: FrameLayout? = null
     private var configuredKeyboardHeightDp: Int? = null
-    private var panelUsesToolbarSpace = false
     private var emojiPicker: EmojiPickerView? = null
     private var emojiPickerContainer: FrameLayout? = null
     private var emojiPickerCreationPending = false
@@ -343,9 +343,8 @@ class SmartKeyboardService : InputMethodService() {
         val fullPanelOpen = tools != null || emojiVisible || clipPanel != null ||
             voicePanel != null || previewCard?.visibility == View.VISIBLE
         val showToolbar = !editingInsideKeyboardApp && !fullPanelOpen
-        panelUsesToolbarSpace = fullPanelOpen
         toolbar?.setSuggestionStripVisible(showToolbar)
-        applyKeyboardContainerHeight(expandForPanel = fullPanelOpen)
+        applyKeyboardContainerHeight()
     }
 
     private fun closeTools() {
@@ -360,7 +359,10 @@ class SmartKeyboardService : InputMethodService() {
         setEmojiVisible(false)
         closeTools()
         val items = actions.map { action ->
-            action.copy(run = { closeTools(); action.run() })
+            // Toggle actions (refresh != null) keep the panel open and re-render
+            // it in place; every other action closes the panel first, as before.
+            if (action.refresh != null) action
+            else action.copy(run = { closeTools(); action.run() })
         }
         val panel = ToolPanel(container.context, title, columns, items, back)
         tools = panel
@@ -450,7 +452,7 @@ class SmartKeyboardService : InputMethodService() {
                 bar.showMessage("المحرّر لا يدعم هذا الإجراء", isError = true)
             }
         }
-        fun openTools() {
+        fun keyboardToolActions(): List<Action> {
             fun item(
                 symbol: String,
                 label: String,
@@ -458,13 +460,14 @@ class SmartKeyboardService : InputMethodService() {
                 detail: String,
                 group: String,
                 selected: Boolean? = null,
+                refresh: (() -> List<Action>)? = null,
                 run: () -> Unit
             ) = Action(
                 symbol = symbol, label = label, run = run, icon = icon,
-                detail = detail, group = group, selected = selected
+                detail = detail, group = group, selected = selected, refresh = refresh
             )
 
-            showPanel("أدوات لوحة المفاتيح", 4, listOf(
+            return listOf(
                 item("⚙", "الإعدادات", R.drawable.dataapp_ic_keyboard_settings,
                     "النسخ الاحتياطي والقاموس والتفضيلات", "عام") {
                     startActivity(Intent(this, com.example.smartkeyboard.ui.SettingsActivity::class.java)
@@ -506,41 +509,46 @@ class SmartKeyboardService : InputMethodService() {
                     handleKeyboardAction(KeyboardAction.SWITCH_LANGUAGE)
                 },
                 item("123", "صف الأرقام", null, "إظهار الأرقام أعلى الحروف",
-                    "إعدادات سريعة", appSettings.showNumberRow) {
+                    "إعدادات سريعة", appSettings.showNumberRow, refresh = { keyboardToolActions() }) {
                     appSettings.showNumberRow = !appSettings.showNumberRow
                 },
                 item(if (appSettings.arabicNumerals) "١٢٣" else "123", "نسق الأرقام", null,
                     if (appSettings.arabicNumerals) "الآن: الأرقام العربية ١٢٣"
-                    else "الآن: الأرقام الإنجليزية 123", "إعدادات سريعة") {
+                    else "الآن: الأرقام الإنجليزية 123", "إعدادات سريعة", appSettings.arabicNumerals, refresh = { keyboardToolActions() }) {
                     appSettings.arabicNumerals = !appSettings.arabicNumerals
                 },
                 item("≋", "اهتزاز", R.drawable.ic_kb_haptics, "اهتزاز عند الضغط",
-                    "إعدادات سريعة", appSettings.haptics) {
+                    "إعدادات سريعة", appSettings.haptics, refresh = { keyboardToolActions() }) {
                     appSettings.haptics = !appSettings.haptics
                 },
                 item("ع", "التعلم المحلي", R.drawable.ic_kb_learning,
-                    "حفظ الكلمات على الجهاز", "إعدادات سريعة", appSettings.learningEnabled) {
+                    "حفظ الكلمات على الجهاز", "إعدادات سريعة", appSettings.learningEnabled, refresh = { keyboardToolActions() }) {
                     appSettings.learningEnabled = !appSettings.learningEnabled
                 },
                 item("✦", "الاقتراحات", R.drawable.ic_kb_suggestions,
-                    "اقتراح الكلمات أثناء الكتابة", "إعدادات سريعة", appSettings.suggestionsEnabled) {
+                    "اقتراح الكلمات أثناء الكتابة", "إعدادات سريعة", appSettings.suggestionsEnabled, refresh = { keyboardToolActions() }) {
                     appSettings.suggestionsEnabled = !appSettings.suggestionsEnabled
                 },
                 item("AI", "أدوات AI", R.drawable.ic_kb_ai,
-                    "السماح بإجراءات الذكاء الاصطناعي", "إعدادات سريعة", appSettings.aiToolsEnabled) {
+                    "السماح بإجراءات الذكاء الاصطناعي", "إعدادات سريعة", appSettings.aiToolsEnabled, refresh = { keyboardToolActions() }) {
                     appSettings.aiToolsEnabled = !appSettings.aiToolsEnabled
                 },
                 item("▤", "اللصق السريع", R.drawable.ic_kb_paste,
                     "إظهار شريحة بعد نسخ نص جديد", "إعدادات سريعة",
-                    appSettings.clipboardQuickActionEnabled) {
+                    appSettings.clipboardQuickActionEnabled, refresh = { keyboardToolActions() }) {
                     appSettings.clipboardQuickActionEnabled = !appSettings.clipboardQuickActionEnabled
                 },
                 item("✓", "التدقيق التلقائي", R.drawable.ic_kb_proof,
-                    "التدقيق بعد علامة الترقيم", "إعدادات سريعة", appSettings.autoProofreadEnabled) {
+                    "التدقيق بعد علامة الترقيم", "إعدادات سريعة", appSettings.autoProofreadEnabled, refresh = { keyboardToolActions() }) {
                     appSettings.autoProofreadEnabled = !appSettings.autoProofreadEnabled
                 }
-            ))
+            )
         }
+
+        fun openTools() {
+            showPanel("أدوات لوحة المفاتيح", 4, keyboardToolActions())
+        }
+
         bar.findViewById<View>(R.id.tool_edit).setOnClickListener {
             if (tools == null) openTools() else closeTools()
         }
@@ -580,25 +588,62 @@ class SmartKeyboardService : InputMethodService() {
         if (persist) {
             prefs.setKeyboardHeightDp(resources.configuration.orientation, configuredKeyboardHeightDp!!)
         }
-        applyKeyboardContainerHeight(expandForPanel = panelUsesToolbarSpace)
+        applyKeyboardContainerHeight()
     }
 
-    /** Full panels grow by the toolbar's measured height; ordinary text fields keep normal keys. */
-    private fun applyKeyboardContainerHeight(expandForPanel: Boolean) {
-        val container = keyboardContainer ?: return
+    private fun baseKeyboardHeightPx(): Int {
         val baseHeightDp = configuredKeyboardHeightDp
             ?: prefs.getKeyboardHeightDp(resources.configuration.orientation).also {
                 configuredKeyboardHeightDp = it
             }
-        val lp = container.layoutParams ?: return
-        lp.height = KeyboardSurfaceLayoutPolicy.containerHeightPx(
+        return KeyboardSurfaceLayoutPolicy.containerHeightPx(
             keyboardHeightDp = baseHeightDp,
-            density = resources.displayMetrics.density,
-            expandForPanel = expandForPanel,
-            toolbarHeightPx = toolbar?.visibleToolbarHeightPx() ?: 0
+            density = resources.displayMetrics.density
         )
+    }
+
+    /** Container height always equals the configured keyboard height — panels included. */
+    private fun applyKeyboardContainerHeight() {
+        val container = keyboardContainer ?: return
+        val lp = container.layoutParams ?: return
+        lp.height = baseKeyboardHeightPx()
         container.layoutParams = lp
         container.requestLayout()
+    }
+
+    /**
+     * While a clipboard editor (search or inline edit) is active, the panel
+     * shrinks to a top strip of a temporarily expanded container and the
+     * full keyboard stays visible below it at its configured height.
+     * Otherwise the panel covers the whole keyboard surface.
+     */
+    private fun applyClipEditorLayout(active: Boolean) {
+        val container = keyboardContainer ?: return
+        val panel = clipPanel ?: return
+        val keyboardView = keyboard ?: return
+        val baseHeightPx = baseKeyboardHeightPx()
+        if (active) {
+            val panelHeightPx = panel.editorModeHeightPx((baseHeightPx * 0.6f).toInt())
+            container.layoutParams.height = baseHeightPx + panelHeightPx
+            panel.layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, panelHeightPx, Gravity.TOP
+            )
+            keyboardView.layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, baseHeightPx, Gravity.BOTTOM
+            )
+            keyboardView.visibility = View.VISIBLE
+        } else {
+            container.layoutParams.height = baseHeightPx
+            panel.layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            keyboardView.layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            keyboardView.visibility = View.GONE
+        }
+        container.requestLayout()
+        panel.requestLayout()
     }
 
     // ————————————————— دورة الحياة —————————————————
@@ -980,8 +1025,25 @@ class SmartKeyboardService : InputMethodService() {
     }
 
     /** Ordinary typing remains available in sensitive editors; analysis does not. */
+    /** Commits clipboard text straight to the target editor, bypassing any panel editor. */
+    private fun commitPasteText(text: String) {
+        if (!inputViewActive || text.isEmpty()) return
+        autoProofSuppressed = true
+        val ic = currentInputConnection ?: return
+        ic.commitText(text, 1)
+        keyboard?.onCharacterCommitted()
+        dismissClipboardChip()
+        refreshSuggestions()
+    }
+
     private fun commitKeyText(text: String, triggerAutoProof: Boolean = true) {
         if (!inputViewActive || text.isEmpty()) return
+        // While a clipboard-panel editor (search / inline edit) is active,
+        // the soft keyboard types into it instead of the target app's field.
+        if (clipPanel?.commitToActiveEditor(text) == true) {
+            keyboard?.onCharacterCommitted()
+            return
+        }
         autoProofSuppressed = !triggerAutoProof
         val ic = currentInputConnection ?: return
         ic.commitText(text, 1)
@@ -1093,6 +1155,7 @@ class SmartKeyboardService : InputMethodService() {
 
     private fun doBackspace() {
         if (!inputViewActive) return
+        if (clipPanel?.backspaceActiveEditor() == true) return
         val ic = currentInputConnection ?: return
         autoProofSuppressed = true
         autoProofJob?.cancel()
@@ -1120,6 +1183,7 @@ class SmartKeyboardService : InputMethodService() {
 
     private fun doEnter() {
         if (!inputViewActive) return
+        if (clipPanel?.enterActiveEditor() == true) return
         val ic = currentInputConnection ?: return
         val resolution = EditorActionPolicy.resolve(currentEditorInfo)
         val action = resolution.editorAction
@@ -1324,6 +1388,12 @@ class SmartKeyboardService : InputMethodService() {
     private fun closeClips() {
         clipPanel?.let { keyboardContainer?.removeView(it) }
         clipPanel = null
+        keyboard?.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        )
+        keyboard?.visibility = View.VISIBLE
+        applyKeyboardContainerHeight()
         updateSuggestionStripVisibility()
     }
 
@@ -1338,10 +1408,11 @@ class SmartKeyboardService : InputMethodService() {
         captureClip()
         val panel = ClipPanel(container.context, history, prefs, ::captureClip, { text ->
             if (inputViewActive && !editorPolicy.clipboardBlocked) {
-                commitKeyText(text, triggerAutoProof = false)
+                commitPasteText(text)
             }
             closeClips()
         }, ::closeClips)
+        panel.onEditorModeChanged = { active -> applyClipEditorLayout(active) }
         panel.query = search
         clipPanel = panel
         container.addView(panel, FrameLayout.LayoutParams(-1, -1))

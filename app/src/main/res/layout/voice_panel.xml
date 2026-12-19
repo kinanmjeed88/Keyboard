@@ -43,7 +43,7 @@
             android:layout_height="88dp"
             android:background="@drawable/voice_circle"
             android:contentDescription="إنهاء الإملاء"
-            android:padding="22dp"
+            android:padding="18dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_kb_voice" />
 

@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- زر أدوات الذكاء الاصطناعي في الشريط العلوي -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="@color/ai_button_bg" />
-    <corners android:radius="18dp" />
-</shape>
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#40FFFFFF">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/ai_button_bg" />
+            <corners android:radius="18dp" />
+        </shape>
+    </item>
+</ripple>

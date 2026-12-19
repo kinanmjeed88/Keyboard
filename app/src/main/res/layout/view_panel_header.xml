@@ -15,7 +15,8 @@
         android:layout_height="48dp"
         android:background="?android:attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/panel_back_description"
-        android:padding="12dp"
+        android:padding="8dp"
+        android:scaleType="fitCenter"
         android:src="@drawable/ic_kb_close"
         android:tint="@color/kb_key_label" />
 
