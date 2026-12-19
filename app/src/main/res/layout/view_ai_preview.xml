@@ -66,10 +66,12 @@
 
             <ImageButton
                 android:id="@+id/preview_copy"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:layout_marginEnd="4dp"
                 android:background="@drawable/bg_action_button"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
                 android:src="@drawable/ic_kb_copy"
                 android:tint="@color/chip_text"
                 android:contentDescription="نسخ النتيجة كاملة" />
@@ -77,7 +79,7 @@
             <TextView
                 android:id="@+id/preview_regen"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="48dp"
                 android:layout_marginEnd="6dp"
                 android:background="@drawable/bg_action_button"
                 android:gravity="center"
@@ -91,7 +93,7 @@
             <TextView
                 android:id="@+id/preview_undo"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="48dp"
                 android:layout_marginEnd="6dp"
                 android:background="@drawable/bg_action_button"
                 android:gravity="center"
@@ -105,7 +107,7 @@
             <TextView
                 android:id="@+id/preview_close"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="48dp"
                 android:layout_marginEnd="6dp"
                 android:background="@drawable/bg_action_button"
                 android:gravity="center"
@@ -118,7 +120,7 @@
             <TextView
                 android:id="@+id/preview_apply"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="48dp"
                 android:background="@drawable/bg_ai_button"
                 android:gravity="center"
                 android:paddingStart="6dp"

@@ -30,10 +30,27 @@ internal class ToolPanel(
         val icon: Int? = null,
         val detail: String? = null,
         val group: String? = null,
-        val selected: Boolean? = null
+        val selected: Boolean? = null,
+        /**
+         * When set, this is a toggle: the panel stays open after [run] and
+         * re-renders itself with the actions returned here, so the new
+         * enabled/disabled state (accent vs. gray, check mark, state text)
+         * is visible immediately. Null means a plain action that closes
+         * the panel first (handled by the service's wrapping).
+         */
+        val refresh: (() -> List<Action>)? = null
     )
 
     private val listStyle = columns == 1
+    private val content = LinearLayout(context).apply {
+        orientation = VERTICAL
+        setPadding(dp(8), dp(4), dp(8), dp(12))
+    }
+    private val scrollView = ScrollView(context).apply {
+        setFillViewport(true)
+        clipToPadding = false
+        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+    }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
@@ -54,20 +71,29 @@ internal class ToolPanel(
         }
     }
 
+    /** Accent while enabled, neutral gray while disabled — the icon itself shows the state. */
+    private fun stateColor(selected: Boolean?): Int =
+        if (selected == false) {
+            context.getColor(R.color.preview_before)
+        } else {
+            context.getColor(R.color.kb_accent)
+        }
+
     private fun icon(action: Action, size: Int): View {
+        val tint = stateColor(action.selected)
         val iconResource = action.icon
         return if (iconResource != null) {
             ImageView(context).apply {
                 setImageResource(iconResource)
-                setColorFilter(context.getColor(R.color.kb_accent))
+                setColorFilter(tint)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 setBackgroundResource(R.drawable.bg_tool_icon)
-                val iconPadding = dp(if (size >= 40) 7 else 4)
+                val iconPadding = dp(if (size >= 40) 6 else 5)
                 setPadding(iconPadding, iconPadding, iconPadding, iconPadding)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
         } else {
-            text(action.symbol, 19f, context.getColor(R.color.kb_accent)).apply {
+            text(action.symbol, 22f, tint).apply {
                 gravity = Gravity.CENTER
                 setTypeface(Typeface.DEFAULT, Typeface.BOLD)
                 setBackgroundResource(R.drawable.bg_tool_icon)
@@ -85,18 +111,26 @@ internal class ToolPanel(
         isClickable = true
         addView(LayoutInflater.from(context).inflate(R.layout.view_panel_header, this, false))
         PanelNavigation.bind(this, title, back)
+        rebuildContent(actions)
+        scrollView.addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+    }
 
-        val content = LinearLayout(context).apply {
-            orientation = VERTICAL
-            setPadding(dp(8), dp(4), dp(8), dp(12))
-        }
+    /** Re-renders with fresh actions (toggle states) while preserving the scroll position. */
+    fun setActions(actions: List<Action>) {
+        rebuildContent(actions)
+        val scrollY = scrollView.scrollY
+        scrollView.post { scrollView.scrollTo(0, scrollY) }
+    }
+
+    private fun rebuildContent(actions: List<Action>) {
+        content.removeAllViews()
         if (listStyle) buildList(content, actions) else buildGrid(content, actions)
-        addView(ScrollView(context).apply {
-            setFillViewport(true)
-            clipToPadding = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
+    private fun onActionClicked(action: Action) {
+        action.run()
+        action.refresh?.invoke()?.let { setActions(it) }
     }
 
     private fun buildList(content: LinearLayout, actions: List<Action>) {
@@ -137,9 +171,9 @@ internal class ToolPanel(
         contentDescription = listOfNotNull(action.label, action.detail, stateDescription)
             .joinToString("، ")
         applyRipple(this)
-        setOnClickListener { action.run() }
+        setOnClickListener { onActionClicked(action) }
 
-        addView(icon(action, 40))
+        addView(icon(action, 48))
         val labels = LinearLayout(context).apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER_VERTICAL
@@ -168,13 +202,13 @@ internal class ToolPanel(
                 setImageResource(R.drawable.ic_kb_check)
                 setColorFilter(context.getColor(R.color.kb_accent))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LayoutParams(dp(24), dp(24)))
+            }, LayoutParams(dp(28), dp(28)))
         } else if (action.selected == null) {
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_kb_chevron)
                 setColorFilter(context.getColor(R.color.preview_before))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LayoutParams(dp(24), dp(24)))
+            }, LayoutParams(dp(28), dp(28)))
         }
     }
 
@@ -190,8 +224,8 @@ internal class ToolPanel(
                 val cell = LinearLayout(context).apply {
                     orientation = VERTICAL
                     gravity = Gravity.CENTER
-                    minimumHeight = dp(56)
-                    setPadding(dp(2), dp(2), dp(2), dp(2))
+                    minimumHeight = dp(76)
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
                     isClickable = true
                     isFocusable = true
                     val stateDescription = action.selected?.let {
@@ -200,16 +234,22 @@ internal class ToolPanel(
                     contentDescription = listOfNotNull(action.label, action.detail, stateDescription)
                         .joinToString("، ")
                     applyRipple(this)
-                    setOnClickListener { action.run() }
-                    addView(icon(action, 32))
+                    setOnClickListener { onActionClicked(action) }
+                    addView(icon(action, 44))
+                    val labelColor = if (action.selected == false) {
+                        context.getColor(R.color.preview_before)
+                    } else {
+                        context.getColor(R.color.kb_key_label)
+                    }
                     addView(text(
                         if (action.selected == true) "${action.label}  ✓" else action.label,
-                        9f
+                        11f,
+                        labelColor
                     ).apply {
                         gravity = Gravity.CENTER
                         maxLines = 2
                         ellipsize = android.text.TextUtils.TruncateAt.END
-                        setPadding(0, dp(1), 0, 0)
+                        setPadding(0, dp(4), 0, 0)
                     })
                 }
                 row.addView(cell, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {

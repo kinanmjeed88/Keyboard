@@ -2,21 +2,30 @@ package com.example.smartkeyboard.ime
 
 import android.content.Context
 import android.graphics.Typeface
-import android.app.AlertDialog
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import com.example.smartkeyboard.R
 import com.example.smartkeyboard.data.SecurePrefs
 import com.example.smartkeyboard.toolbar.PanelNavigation
 
-/** Clipboard history panel, styled around compact, independently actionable clipboard cards. */
+/**
+ * Clipboard history panel, styled around compact, independently actionable clipboard cards.
+ *
+ * Editing and deletion happen inline inside the panel: an IME window has no
+ * activity window token for AlertDialog, and the soft keyboard commits text
+ * through the service — which routes it here while an editor is active
+ * (see SmartKeyboardService.commitKeyText).
+ */
 internal class ClipPanel(
     context: Context,
     private val history: ClipHistory,
@@ -36,6 +45,17 @@ internal class ClipPanel(
     }
     private var syncingSearch = false
     private var confirming = false
+    private var editingEntry: ClipHistory.Entry? = null
+    private var pendingDeleteEntry: ClipHistory.Entry? = null
+    private var inlineEditor: EditText? = null
+    var onEditorModeChanged: ((Boolean) -> Unit)? = null
+    private val scrollView = ScrollView(context).apply {
+        isFillViewport = true
+        addView(body)
+    }
+    private var editingDraftText: String? = null
+    private var editingDraftCursor: Int? = null
+    private var editingWasFocused = false
     var query = ""
         set(value) {
             field = value
@@ -63,13 +83,67 @@ internal class ClipPanel(
             }
             override fun afterTextChanged(s: Editable?) = Unit
         })
-        addView(ScrollView(context).apply {
-            isFillViewport = true
-            addView(body)
-        }, LayoutParams(-1, 0, 1f))
+        searchField.setOnFocusChangeListener { _, _ -> notifyEditorModeChanged() }
+        addView(scrollView, LayoutParams(-1, 0, 1f))
         history.onChange = { post { render() } }
         render()
     }
+
+    // ——— Soft-keyboard routing while a panel editor is active ———
+
+    private fun activeEditor(): EditText? =
+        if (editingEntry != null) inlineEditor else searchField.takeIf { it.hasFocus() }
+
+    fun commitToActiveEditor(text: String): Boolean {
+        val editor = activeEditor() ?: return false
+        val toInsert = if (editor.isSingleLine) text.replace("\n", "") else text
+        if (toInsert.isEmpty()) return false
+        val start = editor.selectionStart.coerceIn(0, editor.text.length)
+        val end = editor.selectionEnd.coerceIn(start, editor.text.length)
+        editor.text.replace(start, end, toInsert)
+        editor.setSelection(start + toInsert.length)
+        return true
+    }
+
+    fun backspaceActiveEditor(): Boolean {
+        val editor = activeEditor() ?: return false
+        editor.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+        return true
+    }
+
+    fun enterActiveEditor(): Boolean {
+        if (activeEditor() == null) return false
+        commitToActiveEditor("\n")
+        return true
+    }
+
+    private fun isEditorModeActive(): Boolean =
+        editingEntry != null || searchField.hasFocus()
+
+    private fun notifyEditorModeChanged() {
+        onEditorModeChanged?.invoke(isEditorModeActive())
+    }
+
+    /** Height the panel wants in editor mode (top strip), capped at [maxPx]. */
+    fun editorModeHeightPx(maxPx: Int): Int {
+        val widthPx = if (measuredWidth > 0) measuredWidth else resources.displayMetrics.widthPixels
+        measure(
+            MeasureSpec.makeMeasureSpec(widthPx, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(maxPx, MeasureSpec.AT_MOST)
+        )
+        return measuredHeight.coerceIn(0, maxPx)
+    }
+
+    private fun scrollEditorIntoView(editor: View) {
+        val editorLocation = IntArray(2)
+        val scrollLocation = IntArray(2)
+        editor.getLocationInWindow(editorLocation)
+        scrollView.getLocationInWindow(scrollLocation)
+        val targetY = scrollView.scrollY + (editorLocation[1] - scrollLocation[1]) - dp(8)
+        scrollView.smoothScrollTo(0, targetY.coerceAtLeast(0))
+    }
+
+    // ————————————————————————————————————————————————
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
@@ -86,18 +160,34 @@ internal class ClipPanel(
         addView(TextView(context).apply {
             this.text = text
             gravity = Gravity.CENTER
-            textSize = 10f
+            textSize = 12f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(context.getColor(if (prominent) R.color.kb_accent else R.color.kb_key_special_label))
-            setPadding(pad / 8, pad / 3, pad / 8, pad / 3)
-            minHeight = pad * 3
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            minHeight = dp(40)
             isClickable = true
             isFocusable = true
+            val rippleValue = TypedValue()
+            if (context.theme.resolveAttribute(
+                    android.R.attr.selectableItemBackgroundBorderless, rippleValue, true
+                )
+            ) {
+                foreground = ContextCompat.getDrawable(context, rippleValue.resourceId)
+            }
             setOnClickListener { click() }
         }, LayoutParams(0, -2, 1f))
     }
 
     fun render() {
+        // Preserve an in-progress inline edit (text, cursor, focus) across rebuilds,
+        // e.g. when a newly copied clip arrives while the user is editing another.
+        val currentEditor = inlineEditor
+        if (editingEntry != null && currentEditor != null) {
+            editingDraftText = currentEditor.text.toString()
+            editingDraftCursor = currentEditor.selectionStart
+            editingWasFocused = currentEditor.hasFocus()
+        }
+        inlineEditor = null
         body.removeAllViews()
         if (!prefs.historyEnabled) {
             body.addView(label("سجل الحافظة متوقف", 17f, true))
@@ -109,6 +199,14 @@ internal class ClipPanel(
         }
 
         val all = history.entries
+        if (editingEntry != null && all.none { it == editingEntry }) {
+            editingEntry = null
+            editingDraftText = null
+            editingDraftCursor = null
+        }
+        if (pendingDeleteEntry != null && all.none { it == pendingDeleteEntry }) {
+            pendingDeleteEntry = null
+        }
         val matching = all.filter { it.text.contains(query, ignoreCase = true) }
         val pinned = matching.filter { it.pinned }
         val recent = matching.filterNot { it.pinned }
@@ -134,19 +232,94 @@ internal class ClipPanel(
         if (recent.isNotEmpty()) section("الأخيرة", recent, false)
     }
 
-    private fun editEntry(entry: ClipHistory.Entry) {
+    private fun startEdit(entry: ClipHistory.Entry) {
+        editingEntry = entry
+        pendingDeleteEntry = null
+        editingDraftText = null
+        editingDraftCursor = null
+        editingWasFocused = false
+        render()
+        notifyEditorModeChanged()
+    }
+
+    private fun finishEdit() {
+        editingEntry = null
+        editingDraftText = null
+        editingDraftCursor = null
+        editingWasFocused = false
+        notifyEditorModeChanged()
+    }
+
+    private fun editorBlock(entry: ClipHistory.Entry): LinearLayout = LinearLayout(context).apply {
+        orientation = VERTICAL
         val editor = EditText(context).apply {
-            setText(entry.text)
-            setSelection(text.length)
-            minLines = 3
-            setPadding(pad * 2, pad, pad * 2, pad)
+            val initial = editingDraftText ?: entry.text
+            setText(initial)
+            setSelection((editingDraftCursor ?: initial.length).coerceIn(0, initial.length))
+            textSize = 13f
+            minLines = 2
+            maxLines = 4
+            setPadding(pad, pad / 2, pad, pad / 2)
+            setBackgroundResource(R.drawable.bg_clipboard_search)
+            setTextColor(context.getColor(R.color.kb_key_label))
+            contentDescription = "تحرير نص المقطع"
         }
-        AlertDialog.Builder(context)
-            .setTitle("تعديل المقطع")
-            .setView(editor)
-            .setNegativeButton("إلغاء", null)
-            .setPositiveButton("حفظ") { _, _ -> history.edit(entry, editor.text.toString()) }
-            .show()
+        inlineEditor = editor
+        addView(editor, LayoutParams(-1, -2).apply { setMargins(pad / 2, pad / 2, pad / 2, pad / 2) })
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            action("حفظ التعديل", {
+                val newText = editor.text.toString()
+                finishEdit()
+                history.edit(entry, newText)
+                render()
+            }, true)
+            action("إلغاء", {
+                finishEdit()
+                render()
+            })
+        })
+        if (editingWasFocused || editingDraftText == null) {
+            post {
+                editor.requestFocus()
+                scrollEditorIntoView(editor)
+            }
+        }
+    }
+
+    private fun cardActions(entry: ClipHistory.Entry, pinned: Boolean): View {
+        if (editingEntry == entry) return editorBlock(entry)
+        if (pendingDeleteEntry == entry) {
+            return LinearLayout(context).apply {
+                orientation = VERTICAL
+                addView(label("حذف هذا المقطع نهائياً؟", 12f, true))
+                addView(LinearLayout(context).apply {
+                    gravity = Gravity.CENTER
+                    action("تأكيد الحذف", {
+                        pendingDeleteEntry = null
+                        history.delete(entry)
+                        render()
+                    }, true)
+                    action("إلغاء", {
+                        pendingDeleteEntry = null
+                        render()
+                    })
+                })
+            }
+        }
+        return LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            action(if (pinned) "إلغاء التثبيت" else "تثبيت", {
+                pendingDeleteEntry = null
+                history.pin(entry)
+            }, pinned)
+            action("تعديل", { startEdit(entry) })
+            action("حذف", {
+                pendingDeleteEntry = entry
+                finishEdit()
+                render()
+            })
+        }
     }
 
     private fun clipboardCard(entry: ClipHistory.Entry, pinned: Boolean): LinearLayout =
@@ -157,7 +330,7 @@ internal class ClipPanel(
             isFocusable = true
             contentDescription = entry.text
             setOnClickListener { paste(entry.text) }
-            setOnLongClickListener { editEntry(entry); true }
+            setOnLongClickListener { startEdit(entry); true }
             addView(TextView(context).apply {
                 text = entry.text
                 maxLines = 3
@@ -168,18 +341,25 @@ internal class ClipPanel(
                 setTextColor(context.getColor(R.color.kb_key_label))
                 setOnClickListener { paste(entry.text) }
             }, LayoutParams(-1, 0, 1f))
-            addView(LinearLayout(context).apply {
-                gravity = Gravity.CENTER
-                action(if (pinned) "إلغاء" else "تثبيت", { history.pin(entry) }, pinned)
-                action("تعديل", { editEntry(entry) })
-                action("حذف", { history.delete(entry) })
-            })
+            addView(cardActions(entry, pinned))
+        }
+
+    private fun cardHeightFor(entry: ClipHistory.Entry): Int =
+        if (entry == editingEntry || entry == pendingDeleteEntry) {
+            LayoutParams.WRAP_CONTENT
+        } else {
+            dp(96)
         }
 
     private fun section(title: String, entries: List<ClipHistory.Entry>, pinned: Boolean) {
         body.addView(label("$title  ·  ${entries.size}", 14f, true))
         if (pinned) {
             val cardWidth = dp(112)
+            val rowHeight = if (entries.any { it == editingEntry || it == pendingDeleteEntry }) {
+                LayoutParams.WRAP_CONTENT
+            } else {
+                dp(104)
+            }
             body.addView(android.widget.HorizontalScrollView(context).apply {
                 isHorizontalScrollBarEnabled = false
                 overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
@@ -187,12 +367,12 @@ internal class ClipPanel(
                 addView(LinearLayout(context).apply {
                     orientation = HORIZONTAL
                     entries.forEach { entry ->
-                        addView(clipboardCard(entry, true), LayoutParams(cardWidth, dp(96)).apply {
+                        addView(clipboardCard(entry, true), LayoutParams(cardWidth, cardHeightFor(entry)).apply {
                             setMargins(pad / 2, pad / 2, pad / 2, pad / 2)
                         })
                     }
                 })
-            }, LayoutParams(-1, dp(104)))
+            }, LayoutParams(-1, rowHeight))
             return
         }
 
@@ -200,7 +380,7 @@ internal class ClipPanel(
             body.addView(LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 rowEntries.forEach { entry ->
-                    addView(clipboardCard(entry, false), LayoutParams(0, dp(96), 1f).apply {
+                    addView(clipboardCard(entry, false), LayoutParams(0, cardHeightFor(entry), 1f).apply {
                         setMargins(pad / 3, pad / 3, pad / 3, pad / 3)
                     })
                 }

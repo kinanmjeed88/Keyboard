@@ -111,7 +111,7 @@ class UxViewsInstrumentedTest {
             assertEquals(android.view.Gravity.CENTER,
                 (handle.layoutParams as android.widget.FrameLayout.LayoutParams).gravity)
             assertEquals((71 * context.resources.displayMetrics.density).toInt(),
-                toolbar.visibleToolbarHeightPx())
+                toolbar.measuredHeight)
 
             val panel = ToolPanel(context, "الأدوات", 3, listOf(
                 ToolPanel.Action("أ", "إجراء", {}, icon = R.drawable.ic_kb_ai)
