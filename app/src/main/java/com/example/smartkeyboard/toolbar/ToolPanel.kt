@@ -224,7 +224,7 @@ internal class ToolPanel(
     }
 
     private fun finishDrag(ev: MotionEvent, cancelled: Boolean) {
-        if (!cancelled) onActionDragMove?.invoke(ev.rawX, event.rawY)
+        if (!cancelled) onActionDragMove?.invoke(ev.rawX, ev.rawY)
         dragActive = false
         clearDragCandidate()
         if (cancelled) onActionDragCancel?.invoke() else onActionDragEnd?.invoke()
