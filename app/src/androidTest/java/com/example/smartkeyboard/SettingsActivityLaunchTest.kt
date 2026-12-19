@@ -30,7 +30,7 @@ class SettingsActivityLaunchTest {
     @Test
     fun launch_showsSetupSectionAndActions() {
         val adjustMode = composeRule.activity.window.attributes.softInputMode and
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_MASK
+            WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
         assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, adjustMode)
         composeRule.onNodeWithText("إعدادات الكيبورد الذكي").assertIsDisplayed()
         composeRule.onNodeWithText("إعداد الكيبورد").assertIsDisplayed()
