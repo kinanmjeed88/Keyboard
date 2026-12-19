@@ -12,6 +12,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.core.view.doOnLayout
 import androidx.emoji2.emojipicker.EmojiPickerView
 import androidx.emoji2.text.EmojiCompat
@@ -76,6 +77,8 @@ class SmartKeyboardService : InputMethodService() {
     private lateinit var predictor: LocalPredictor
     private var voicePanel: View? = null
     private var voiceHelper: VoiceHelper? = null
+    private var voiceStatusView: TextView? = null
+    private var voiceComposingActive = false
 
     private var toolbar: SuggestionToolbar? = null
     private var keyboard: KeyboardView? = null
@@ -222,14 +225,24 @@ class SmartKeyboardService : InputMethodService() {
         prefs.observeHeight(settingsListener)
         clipboard.addPrimaryClipChangedListener(clipListener)
         voiceHelper = VoiceHelper(this, object : VoiceHelper.Listener {
+            override fun onVoicePartial(text: String) {
+                showVoicePartial(text)
+            }
+
             override fun onVoiceResult(text: String) {
+                val handledByComposing = commitVoiceComposingFinal(text)
                 closeVoice()
-                if (inputViewActive && !isSensitiveField) {
-                    commitKeyText(text, triggerAutoProof = false)
+                if (handledByComposing) {
+                    keyboard?.onCharacterCommitted()
+                    dismissClipboardChip()
+                    refreshSuggestions()
+                } else if (inputViewActive && !isSensitiveField) {
+                    commitKeyText(text.trim(), triggerAutoProof = false)
                 }
             }
 
             override fun onVoiceError(messageKey: String) {
+                finishVoiceComposing()
                 closeVoice()
                 val msg = when (messageKey) {
                     "error_mic_denied" -> getString(R.string.error_mic_denied)
@@ -284,6 +297,7 @@ class SmartKeyboardService : InputMethodService() {
         updateEnterKey(currentEditorInfo)
 
         kv.onKeyOutput = { out -> commitKeyText(out) }
+        kv.onSuggestionSelected = { suggestion -> commitSuggestion(suggestion) }
         kv.onAction = { action -> handleKeyboardAction(action) }
         val resizeHandle: com.example.smartkeyboard.toolbar.KeyboardResizeHandle =
             tb.findViewById(R.id.keyboard_resize_handle)
@@ -490,12 +504,6 @@ class SmartKeyboardService : InputMethodService() {
                     "إعادة آخر تعديل متراجع عنه", "تحرير النص") { edit(android.R.id.redo) },
                 item("▤", "الحافظة", R.drawable.dataapp_ic_clipboard,
                     "النص الحالي والسجل والمثبّتات", "اللوحة والحافظة") { openClips() },
-                item("⌕", "بحث بالتحديد", R.drawable.dataapp_ic_search,
-                    "ابحث في الحافظة بالنص المحدد", "اللوحة والحافظة") {
-                    if (!isSensitiveField) {
-                        openClips(currentInputConnection?.getSelectedText(0)?.toString().orEmpty())
-                    } else bar.showMessage(getString(R.string.error_sensitive_field), true)
-                },
                 item("☺", "رموز تعبيرية", R.drawable.dataapp_ic_emoji,
                     "التصنيفات والأخيرة وألوان البشرة", "اللوحة والحافظة") {
                     setEmojiVisible(true)
@@ -917,6 +925,7 @@ class SmartKeyboardService : InputMethodService() {
         lastSuggestions = emptyList()
         currentPrefix = null
         toolbar?.setSuggestions(emptyList())
+        keyboard?.dismissSuggestionPopup()
     }
 
     private fun cancelAsyncWork() {
@@ -993,6 +1002,11 @@ class SmartKeyboardService : InputMethodService() {
                 if (latest.substring(latestStart) != currentWord) return@launch
                 lastSuggestions = items
                 toolbar?.setSuggestions(items)
+                if (items.isNotEmpty() && currentWord.isNotEmpty()) {
+                    keyboard?.showSuggestionsAboveLastKey(items)
+                } else {
+                    keyboard?.dismissSuggestionPopup()
+                }
             } catch (_: CancellationException) {
                 // Cancellation is expected when the session or prefix changes.
             } catch (_: Exception) {
@@ -1000,6 +1014,7 @@ class SmartKeyboardService : InputMethodService() {
                 if (isCurrentGeneration(generation)) {
                     lastSuggestions = emptyList()
                     toolbar?.setSuggestions(emptyList())
+                    keyboard?.dismissSuggestionPopup()
                 }
             }
         }
@@ -1034,6 +1049,7 @@ class SmartKeyboardService : InputMethodService() {
         lastSuggestions = emptyList()
         currentPrefix = null
         toolbar?.setSuggestions(emptyList())
+        keyboard?.dismissSuggestionPopup()
         if (!editorPolicy.learningBlocked && appSettings.learningEnabled) {
             serviceScope.launch {
                 try { predictor.learnCommitted(suggestion, previous) } catch (_: Exception) { /* typing continues */ }
@@ -1319,10 +1335,52 @@ class SmartKeyboardService : InputMethodService() {
     // ————————————————— الصوت (§3.11) —————————————————
 
     private fun closeVoice() {
+        finishVoiceComposing()
         voiceHelper?.destroy()
         voicePanel?.let { keyboardContainer?.removeView(it) }
         voicePanel = null
+        voiceStatusView = null
         updateSuggestionStripVisibility()
+    }
+
+    /** Streams partial dictation into the editor's composing region (replaced live, committed at the end). */
+    private fun showVoicePartial(text: String) {
+        if (!inputViewActive || isSensitiveField || voicePanel == null) return
+        val partial = text.trim()
+        if (partial.isEmpty()) return
+        voiceStatusView?.text = partial
+        val ic = currentInputConnection ?: return
+        if (ic.setComposingText(partial, 1)) {
+            voiceComposingActive = true
+        }
+    }
+
+    /** Replaces the composing region with the final transcript. Returns true when handled. */
+    private fun commitVoiceComposingFinal(text: String): Boolean {
+        if (!voiceComposingActive) return false
+        voiceComposingActive = false
+        val ic = currentInputConnection ?: return false
+        val finalText = text.trim()
+        return try {
+            if (finalText.isEmpty()) {
+                ic.finishComposingText()
+                true
+            } else {
+                ic.commitText(finalText, 1)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Ends live dictation keeping whatever partial text is currently composing. */
+    private fun finishVoiceComposing() {
+        if (!voiceComposingActive) return
+        voiceComposingActive = false
+        try {
+            currentInputConnection?.finishComposingText()
+        } catch (_: Exception) {
+        }
     }
 
     private fun showVoicePanel() {
@@ -1335,6 +1393,7 @@ class SmartKeyboardService : InputMethodService() {
             onBack = { closeVoice() }
         )
         dismissClipboardChip()
+        voiceStatusView = panel.findViewById<TextView>(R.id.voice_status)
         panel.findViewById<View>(R.id.voice_stop).setOnClickListener { voiceHelper?.stop() }
         panel.findViewById<View>(R.id.voice_delete).setOnClickListener { doBackspace() }
         panel.findViewById<View>(R.id.voice_options).setOnClickListener {
@@ -1415,7 +1474,7 @@ class SmartKeyboardService : InputMethodService() {
         updateSuggestionStripVisibility()
     }
 
-    private fun openClips(search: String = "") {
+    private fun openClips() {
         if (!inputViewActive || editorPolicy.clipboardBlocked) {
             toolbar?.showMessage(getString(R.string.error_sensitive_field), isError = true)
             return
@@ -1431,7 +1490,6 @@ class SmartKeyboardService : InputMethodService() {
             closeClips()
         }, ::closeClips)
         panel.onEditorModeChanged = { active -> applyClipEditorLayout(active) }
-        panel.query = search
         clipPanel = panel
         container.addView(panel, FrameLayout.LayoutParams(-1, -1))
         updateSuggestionStripVisibility()

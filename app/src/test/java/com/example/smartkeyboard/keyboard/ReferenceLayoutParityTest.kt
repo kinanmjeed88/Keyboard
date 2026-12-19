@@ -146,7 +146,7 @@ class ReferenceLayoutParityTest {
     fun generalMainSymbolPageMatchesEveryPrimaryKey() {
         val rows = rows(Layouts.LANG_EN)
         assertEquals(
-            listOf("%", "\\", "|", "=", "[", "]", "<", ">", "{", "}"),
+            listOf("%", "\\", "/", "|", "=", "[", "]", "<", ">", "{", "}"),
             rows[0].map { it.label }
         )
         assertEquals(
@@ -179,7 +179,7 @@ class ReferenceLayoutParityTest {
     fun arabicMainSymbolPageMatchesEveryPrimaryKey() {
         val rows = rows(Layouts.LANG_AR)
         assertEquals(
-            listOf("٪", "\\", "|", "=", "[", "]", "<", ">", "﴾", "﴿"),
+            listOf("٪", "\\", "/", "|", "=", "[", "]", "<", ">", "﴾", "﴿"),
             rows[0].map { it.label }
         )
         assertEquals(
@@ -191,8 +191,8 @@ class ReferenceLayoutParityTest {
             rows[2].drop(1).map { it.label }
         )
         assertEquals(listOf("%", "‰"), rows[0][0].secondaries)
-        assertEquals(listOf("{"), rows[0][8].secondaries)
         assertEquals(listOf("{"), rows[0][9].secondaries)
+        assertEquals(listOf("{"), rows[0][10].secondaries)
         assertEquals(listOf("@"), rows[1][0].secondaries)
         assertEquals(listOf("#"), rows[1][1].secondaries)
         assertEquals(listOf("٪", "%", "‰"), rows[1][3].secondaries)
@@ -220,7 +220,7 @@ class ReferenceLayoutParityTest {
             )
             assertEquals(if (lang == Layouts.LANG_AR) "٣٢١" else "123", rows[2].first().label)
             assertEquals(
-                listOf("\\", "©", "®", "™", "%", "[", "]", "⌫"),
+                listOf("\\", "/", "©", "®", "™", "%", "[", "]", "⌫"),
                 rows[2].drop(1).map { it.label }
             )
             assertEquals(listOf("♪", "♥", "♠", "♦", "♣"), rows[0][3].secondaries)
