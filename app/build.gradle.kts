@@ -2,6 +2,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.FileInputStream
 import java.util.Properties
+import org.gradle.api.GradleException
 
 plugins {
     id("com.android.application")
@@ -18,8 +19,8 @@ plugins {
 // KEYSTORE_KEY_PASSWORD)، وإلا من ملف keystore.properties في جذر المشروع
 // (محلياً، وهو مستثنى من Git — انظر keystore.properties.example).
 // المسارات النسبية في keystore.properties تُحلّ نسبةً إلى جذر المشروع.
-// إذا غابت أي قيمة (بناء محلي بلا إعداد توقيع، أو PR من Fork بلا أسرار)،
-// يبقى بناء release غير موقّع كما كان سابقاً بدل أن ينكسر البناء.
+// التوقيع الرسمي إلزامي وحصري لبناء release: لا يوجد release غير موقّع إطلاقاً
+// (انظر فحص taskGraph أدناه — بدونه يفشل بناء Release فوراً).
 val keystoreProps = Properties().apply {
     val propsFile = rootProject.file("keystore.properties")
     if (propsFile.isFile) {
@@ -41,11 +42,22 @@ val hasReleaseSigning = releaseStoreFile?.isFile == true &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
 
-if (!hasReleaseSigning) {
-    logger.warn(
-        "Release signing not configured (env KEYSTORE_* / keystore.properties) — " +
-            "release APK will be unsigned."
+// التوقيع الرسمي إلزامي وحصري: عند تجهيز مخطط التنفيذ (قبل تنفيذ أي مهمة)،
+// إن طُلبت مهمة Release ولم تُضبط بيانات التوقيع كاملةً يفشل البناء فوراً.
+// بناء Debug واختبارات الوحدة لا تتطلب التوقيع الرسمي (توقيع Debug الافتراضي)
+// فتبقى عاملة كالمعتاد محلياً وفي CI.
+gradle.taskGraph.whenReady {
+    val releaseSigningTasks = setOf(
+        "assembleRelease", "bundleRelease", "packageRelease", "installRelease"
     )
+    val wantsRelease = allTasks.any { it.name in releaseSigningTasks }
+    if (wantsRelease && !hasReleaseSigning) {
+        throw GradleException(
+            "Release signing is REQUIRED but not configured — unsigned release builds are not allowed. " +
+                "Set KEYSTORE_FILE, KEYSTORE_STORE_PASSWORD, KEYSTORE_KEY_ALIAS, KEYSTORE_KEY_PASSWORD " +
+                "(GitHub Secrets in CI; locally keystore.properties — see keystore.properties.example)."
+        )
+    }
 }
 
 android {

@@ -37,9 +37,10 @@ jobs:
       - name: Set up Gradle (with cache)
         uses: gradle/actions/setup-gradle@v6
 
-      # توقيع Release: يُفكّ ترميز السرّ KEYSTORE_BASE64 (ملف المخزن بصيغة Base64)
-      # إلى ملف مؤقت خارج مساحة العمل، وتُمرَّر كلمات المرور والاسم المستعار
-      # كمتغيرات بيئة يقرأها app/build.gradle.kts. بدون السرّ يُبنى Release غير موقّع.
+      # توقيع Release الرسمي — إلزامي وحصري: يُفكّ ترميز السرّ KEYSTORE_BASE64
+      # (ملف المخزن بصيغة Base64) إلى ملف مؤقت خارج مساحة العمل، وتُمرَّر كلمات
+      # المرور والاسم المستعار كمتغيرات بيئة يقرأها app/build.gradle.kts.
+      # غياب أي سرّ يُفشل المهمة فوراً — لا يوجد بناء Release غير موقّع.
       - name: Prepare release signing keystore from secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -47,9 +48,16 @@ jobs:
           KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
           KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "KEYSTORE_BASE64 secret is not set — release APK will be built unsigned."
-            exit 0
+          MISSING=""
+          for SECRET_NAME in KEYSTORE_BASE64 KEYSTORE_STORE_PASSWORD KEYSTORE_KEY_ALIAS KEYSTORE_KEY_PASSWORD; do
+            if [ -z "${!SECRET_NAME}" ]; then
+              MISSING="${MISSING} ${SECRET_NAME}"
+            fi
+          done
+          if [ -n "$MISSING" ]; then
+            echo "::error::Official release signing is required, but these secrets are missing:${MISSING}"
+            echo "Add KEYSTORE_BASE64, KEYSTORE_STORE_PASSWORD, KEYSTORE_KEY_ALIAS and KEYSTORE_KEY_PASSWORD under Settings > Secrets and variables > Actions, then re-run this workflow."
+            exit 1
           fi
           mkdir -p "$RUNNER_TEMP/signing"
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing/release.keystore"
@@ -72,8 +80,8 @@ jobs:
         if: success()
         run: |
           if [ -z "${KEYSTORE_FILE:-}" ]; then
-            echo "No signing keystore configured — skipping signature verification."
-            exit 0
+            echo "::error::KEYSTORE_FILE is not set — the release APK would be unsigned. Signing is mandatory."
+            exit 1
           fi
           set -euo pipefail
           APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
