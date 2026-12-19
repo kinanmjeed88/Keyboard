@@ -68,6 +68,11 @@ object Layouts {
     private fun arDigits(): List<String> = listOf("١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩", "٠")
     private fun enDigits(): List<String> = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 
+    // الحركات الأساسية لمن لا بديل حرفيًا له: تُخرَج ملحوقة بالحرف نفسه (حرف + حركة).
+    private val AR_HARAKAT = listOf(
+        "\u064e", "\u064f", "\u0650", "\u064b", "\u064c", "\u064d", "\u0652", "\u0651"
+    )
+
     /** Outputs from the reference Arabic popup-key table, not approximate neighboring letters. */
     private fun arSecondaries(letter: String): List<String> = when (letter) {
         "ق" -> listOf("ڨ")
@@ -83,7 +88,7 @@ object Layouts {
         "ى" -> listOf("ئ")
         "ز" -> listOf("ژ")
         "و" -> listOf("ؤ")
-        else -> emptyList()
+        else -> AR_HARAKAT.map { letter + it }
     }
 
     private fun arSecondaryLabels(letter: String): List<String> = when (letter) {

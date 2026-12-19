@@ -297,7 +297,6 @@ class SmartKeyboardService : InputMethodService() {
         updateEnterKey(currentEditorInfo)
 
         kv.onKeyOutput = { out -> commitKeyText(out) }
-        kv.onSuggestionSelected = { suggestion -> commitSuggestion(suggestion) }
         kv.onAction = { action -> handleKeyboardAction(action) }
         val resizeHandle: com.example.smartkeyboard.toolbar.KeyboardResizeHandle =
             tb.findViewById(R.id.keyboard_resize_handle)
@@ -925,7 +924,6 @@ class SmartKeyboardService : InputMethodService() {
         lastSuggestions = emptyList()
         currentPrefix = null
         toolbar?.setSuggestions(emptyList())
-        keyboard?.dismissSuggestionPopup()
     }
 
     private fun cancelAsyncWork() {
@@ -1002,11 +1000,6 @@ class SmartKeyboardService : InputMethodService() {
                 if (latest.substring(latestStart) != currentWord) return@launch
                 lastSuggestions = items
                 toolbar?.setSuggestions(items)
-                if (items.isNotEmpty() && currentWord.isNotEmpty()) {
-                    keyboard?.showSuggestionsAboveLastKey(items)
-                } else {
-                    keyboard?.dismissSuggestionPopup()
-                }
             } catch (_: CancellationException) {
                 // Cancellation is expected when the session or prefix changes.
             } catch (_: Exception) {
@@ -1014,7 +1007,6 @@ class SmartKeyboardService : InputMethodService() {
                 if (isCurrentGeneration(generation)) {
                     lastSuggestions = emptyList()
                     toolbar?.setSuggestions(emptyList())
-                    keyboard?.dismissSuggestionPopup()
                 }
             }
         }
@@ -1049,7 +1041,6 @@ class SmartKeyboardService : InputMethodService() {
         lastSuggestions = emptyList()
         currentPrefix = null
         toolbar?.setSuggestions(emptyList())
-        keyboard?.dismissSuggestionPopup()
         if (!editorPolicy.learningBlocked && appSettings.learningEnabled) {
             serviceScope.launch {
                 try { predictor.learnCommitted(suggestion, previous) } catch (_: Exception) { /* typing continues */ }
