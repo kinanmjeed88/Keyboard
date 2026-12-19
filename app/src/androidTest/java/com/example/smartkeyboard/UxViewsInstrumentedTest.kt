@@ -29,6 +29,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.roundToInt
 
 @RunWith(AndroidJUnit4::class)
 class UxViewsInstrumentedTest {
@@ -87,7 +88,7 @@ class UxViewsInstrumentedTest {
             toolbar.setSuggestionStripVisible(false)
             val compactHeight = measureHeight()
             val collapsedDp = (fullHeight - compactHeight) / context.resources.displayMetrics.density
-            assertTrue("Hiding suggestions should remove only the compact row", collapsedDp in 18f..28f)
+            assertTrue("Hiding suggestions should remove only the compact row", collapsedDp in 23f..33f)
         }
     }
 
@@ -96,7 +97,8 @@ class UxViewsInstrumentedTest {
         instrumentation.runOnMainSync {
             val toolbar = SuggestionToolbar(context)
             val row = toolbar.findViewById<View>(R.id.suggestions_row)
-            assertEquals(23, row.layoutParams.height)
+            assertEquals((27.6f * context.resources.displayMetrics.density).roundToInt(),
+                row.layoutParams.height)
             val width = (360 * context.resources.displayMetrics.density).toInt()
             toolbar.measure(
                 View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -110,7 +112,7 @@ class UxViewsInstrumentedTest {
             assertEquals(area.measuredWidth, suggestions.measuredWidth)
             assertEquals(android.view.Gravity.CENTER,
                 (handle.layoutParams as android.widget.FrameLayout.LayoutParams).gravity)
-            assertEquals((71 * context.resources.displayMetrics.density).toInt(),
+            assertEquals(((48f + 27.6f) * context.resources.displayMetrics.density).roundToInt(),
                 toolbar.measuredHeight)
 
             val panel = ToolPanel(context, "الأدوات", 3, listOf(

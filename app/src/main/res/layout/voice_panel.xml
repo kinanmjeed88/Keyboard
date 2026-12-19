@@ -10,9 +10,12 @@
     <include layout="@layout/view_panel_header" />
 
     <TextView
+        android:id="@+id/voice_status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:ellipsize="end"
         android:gravity="center"
+        android:maxLines="4"
         android:padding="12dp"
         android:text="يُرجى قول أي شيء…"
         android:textColor="@color/kb_key_label"

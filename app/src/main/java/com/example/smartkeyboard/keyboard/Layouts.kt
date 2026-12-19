@@ -211,7 +211,7 @@ object Layouts {
         currency: CurrencyPolicy.CurrencyKey
     ): List<List<KeyDef>> = listOf(
         listOf(
-            symbol("%", listOf("‰")), symbol("\\"), symbol("|"), symbol("="),
+            symbol("%", listOf("‰")), symbol("\\"), symbol("/"), symbol("|"), symbol("="),
             symbol("["), symbol("]"), symbol("<"), symbol(">"), symbol("{"), symbol("}")
         ),
         listOf(
@@ -233,7 +233,7 @@ object Layouts {
         currency: CurrencyPolicy.CurrencyKey
     ): List<List<KeyDef>> = listOf(
         listOf(
-            symbol("٪", listOf("%", "‰")), symbol("\\"), symbol("|"), symbol("="),
+            symbol("٪", listOf("%", "‰")), symbol("\\"), symbol("/"), symbol("|"), symbol("="),
             symbol("["), symbol("]"), symbol("<"), symbol(">"),
             symbol("﴾", listOf("{")), symbol("﴿", listOf("{"))
         ),
@@ -271,7 +271,7 @@ object Layouts {
             symbol("=", listOf("≠", "≈", "∞")), symbol("{"), symbol("}")
         ),
         listOf(
-            symbol("\\"), symbol("©"), symbol("®"), symbol("™"),
+            symbol("\\"), symbol("/"), symbol("©"), symbol("®"), symbol("™"),
             symbol("%"), symbol("["), symbol("]")
         )
     )

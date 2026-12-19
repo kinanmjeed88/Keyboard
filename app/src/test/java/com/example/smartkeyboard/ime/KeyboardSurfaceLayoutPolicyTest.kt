@@ -17,9 +17,9 @@ class KeyboardSurfaceLayoutPolicyTest {
 
     @Test
     fun containerSubtractsVisibleStripButPanelsTakeFullTotal() {
-        // Main surface: 280dp total - 71dp strip (icons + suggestions) = 209dp of keys.
-        assertEquals(627, KeyboardSurfaceLayoutPolicy.containerHeightPx(
-            totalHeightDp = 280, density = 3f, toolbarHeightPx = 213
+        // Main surface: 280dp total - 75.6dp strip (48dp icons + 27.6dp suggestions).
+        assertEquals(613, KeyboardSurfaceLayoutPolicy.containerHeightPx(
+            totalHeightDp = 280, density = 3f, toolbarHeightPx = 227
         ))
         // Full panel: strip hidden (0px), so the panel takes the whole total —
         // the overall IME height never changes between states.

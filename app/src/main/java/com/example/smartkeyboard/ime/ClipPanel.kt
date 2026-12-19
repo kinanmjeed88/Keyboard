@@ -2,8 +2,6 @@ package com.example.smartkeyboard.ime
 
 import android.content.Context
 import android.graphics.Typeface
-import android.text.Editable
-import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -36,14 +34,6 @@ internal class ClipPanel(
 ) : LinearLayout(context) {
     private val pad = (8 * resources.displayMetrics.density).toInt()
     private val body = LinearLayout(context).apply { orientation = VERTICAL }
-    private val searchField = EditText(context).apply {
-        hint = "البحث في الحافظة"
-        textSize = 14f
-        isSingleLine = true
-        setPadding(pad, pad / 2, pad, pad / 2)
-        setBackgroundResource(R.drawable.bg_clipboard_search)
-    }
-    private var syncingSearch = false
     private var confirming = false
     private var editingEntry: ClipHistory.Entry? = null
     private var pendingDeleteEntry: ClipHistory.Entry? = null
@@ -56,17 +46,48 @@ internal class ClipPanel(
     private var editingDraftText: String? = null
     private var editingDraftCursor: Int? = null
     private var editingWasFocused = false
-    var query = ""
-        set(value) {
-            field = value
-            if (searchField.text.toString() != value) {
-                syncingSearch = true
-                searchField.setText(value)
-                searchField.setSelection(searchField.text.length)
-                syncingSearch = false
-            }
+
+    // شريط ضيق ثابت أسفل الترويسة: عدّاد العناصر وإجراءات المسح.
+    private val strip = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setBackgroundColor(context.getColor(R.color.toolbar_bg))
+    }
+    private val countView = TextView(context).apply {
+        textSize = 12f
+        setTextColor(context.getColor(R.color.kb_key_label))
+        setPadding(pad, 0, pad / 2, 0)
+        maxLines = 1
+    }
+    private val clearRecentView = TextView(context).apply {
+        text = "مسح الأخيرة"
+        textSize = 12f
+        setTypeface(typeface, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        setTextColor(context.getColor(R.color.kb_key_special_label))
+        setPadding(pad, 0, pad, 0)
+        minHeight = (36 * resources.displayMetrics.density).toInt()
+        isClickable = true
+        isFocusable = true
+        applyStripRipple(this)
+        setOnClickListener { history.clearRecent(); render() }
+    }
+    private val clearAllView = TextView(context).apply {
+        text = "مسح الكل"
+        textSize = 12f
+        setTypeface(typeface, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        setTextColor(context.getColor(R.color.kb_key_special_label))
+        setPadding(pad / 2, 0, pad, 0)
+        minHeight = (36 * resources.displayMetrics.density).toInt()
+        isClickable = true
+        isFocusable = true
+        applyStripRipple(this)
+        setOnClickListener {
+            if (confirming) { history.clearAll(); confirming = false } else confirming = true
             render()
         }
+    }
 
     init {
         orientation = VERTICAL
@@ -75,15 +96,10 @@ internal class ClipPanel(
         setBackgroundColor(context.getColor(R.color.kb_background))
         addView(LayoutInflater.from(context).inflate(R.layout.view_panel_header, this, false))
         PanelNavigation.bind(this, context.getString(R.string.clipboard_panel_title), close)
-        addView(searchField, LayoutParams(-1, -2).apply { setMargins(pad, pad / 2, pad, pad / 2) })
-        searchField.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (!syncingSearch) query = s?.toString().orEmpty()
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
-        searchField.setOnFocusChangeListener { _, _ -> notifyEditorModeChanged() }
+        strip.addView(countView, LayoutParams(0, -2, 1f))
+        strip.addView(clearRecentView, LayoutParams(-2, -1))
+        strip.addView(clearAllView, LayoutParams(-2, -1))
+        addView(strip, LayoutParams(-1, dp(36)))
         addView(scrollView, LayoutParams(-1, 0, 1f))
         history.onChange = { post { render() } }
         render()
@@ -92,7 +108,7 @@ internal class ClipPanel(
     // ——— Soft-keyboard routing while a panel editor is active ———
 
     private fun activeEditor(): EditText? =
-        if (editingEntry != null) inlineEditor else searchField.takeIf { it.hasFocus() }
+        if (editingEntry != null) inlineEditor else null
 
     fun commitToActiveEditor(text: String): Boolean {
         val editor = activeEditor() ?: return false
@@ -117,8 +133,7 @@ internal class ClipPanel(
         return true
     }
 
-    private fun isEditorModeActive(): Boolean =
-        editingEntry != null || searchField.hasFocus()
+    private fun isEditorModeActive(): Boolean = editingEntry != null
 
     private fun notifyEditorModeChanged() {
         onEditorModeChanged?.invoke(isEditorModeActive())
@@ -147,6 +162,16 @@ internal class ClipPanel(
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
+
+    private fun applyStripRipple(view: View) {
+        val rippleValue = TypedValue()
+        if (context.theme.resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, rippleValue, true
+            )
+        ) {
+            view.foreground = ContextCompat.getDrawable(context, rippleValue.resourceId)
+        }
+    }
 
     private fun label(text: String, size: Float = 13f, bold: Boolean = false): TextView = TextView(context).apply {
         this.text = text
@@ -190,6 +215,7 @@ internal class ClipPanel(
         inlineEditor = null
         body.removeAllViews()
         if (!prefs.historyEnabled) {
+            strip.visibility = View.GONE
             body.addView(label("سجل الحافظة متوقف", 17f, true))
             body.addView(label("فعّل السجل لحفظ آخر ٥٠ نصاً والمقاطع المثبّتة بشكل مشفّر على هذا الجهاز. قد تحتوي النصوص المنسوخة على معلومات خاصة."))
             body.addView(LinearLayout(context).apply {
@@ -207,25 +233,17 @@ internal class ClipPanel(
         if (pendingDeleteEntry != null && all.none { it == pendingDeleteEntry }) {
             pendingDeleteEntry = null
         }
-        val matching = all.filter { it.text.contains(query, ignoreCase = true) }
-        val pinned = matching.filter { it.pinned }
-        val recent = matching.filterNot { it.pinned }
-        body.addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(label("${all.size} / ٥٠ عنصر", 12f), LayoutParams(0, -2, 1f))
-            action("مسح الأخيرة", { history.clearRecent(); render() })
-            action(if (confirming) "تأكيد المسح" else "مسح الكل", {
-                if (confirming) { history.clearAll(); confirming = false }
-                else confirming = true
-                render()
-            })
-        })
+        val pinned = all.filter { it.pinned }
+        val recent = all.filterNot { it.pinned }
+        strip.visibility = View.VISIBLE
+        countView.text = "${all.size} / ٥٠ عنصر"
+        clearAllView.text = if (confirming) "تأكيد المسح" else "مسح الكل"
+        clearAllView.setTextColor(context.getColor(
+            if (confirming) R.color.kb_accent else R.color.kb_key_special_label
+        ))
         if (confirming) body.addView(label("سيتم حذف سجل الحافظة بالكامل. اضغط تأكيد المسح للمتابعة."))
-        if (query.isNotEmpty()) body.addView(LinearLayout(context).apply {
-            action("إلغاء البحث · ${query.take(28)}", { query = "" })
-        })
-        if (matching.isEmpty()) {
-            body.addView(label(if (query.isEmpty()) "لا توجد مقاطع محفوظة بعد. انسخ نصاً ثم افتح الحافظة ليظهر هنا." else "لا توجد نتائج مطابقة للبحث.", 14f))
+        if (all.isEmpty()) {
+            body.addView(label("لا توجد مقاطع محفوظة بعد. انسخ نصاً ثم افتح الحافظة ليظهر هنا.", 14f))
             return
         }
         if (pinned.isNotEmpty()) section("المثبّتة", pinned, true)

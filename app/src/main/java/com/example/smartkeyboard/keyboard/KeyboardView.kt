@@ -20,6 +20,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** أفعال مفاتيح الوظائف */
 enum class KeyboardAction {
@@ -44,6 +45,9 @@ class KeyboardView @JvmOverloads constructor(
 
     /** إخراج نص (حرف/رقم/مسافة/إيموجي) */
     var onKeyOutput: ((String) -> Unit)? = null
+
+    /** اختيار اقتراح من نافذة الاقتراحات فوق الحرف المضغوط */
+    var onSuggestionSelected: ((String) -> Unit)? = null
 
     /** أداء زر وظيفي */
     var onAction: ((KeyboardAction) -> Unit)? = null
@@ -137,6 +141,8 @@ class KeyboardView @JvmOverloads constructor(
     private var spaceSwiped = false
     private var suppressUpCommit = false
     private var popup: PopupWindow? = null
+    private var suggestionPopup: PopupWindow? = null
+    private var lastCharacterAnchor: RectF? = null
     private var activePointerId = -1
     private var backspaceConsumedOnDown = false
     private var backspaceRepeated = false
@@ -196,6 +202,7 @@ class KeyboardView @JvmOverloads constructor(
     fun isShiftedSymbolsPage(): Boolean = !pageLetters && symbolsShifted
 
     private fun rebuild() {
+        dismissSuggestionPopup()
         val desiredDirection = if (language == Layouts.LANG_AR) {
             LAYOUT_DIRECTION_RTL
         } else {
@@ -337,6 +344,8 @@ class KeyboardView @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 cancelKeyCallbacks()
                 if (popup != null) dismissPopup()
+                dismissSuggestionPopup()
+                lastCharacterAnchor = null
                 pressed = null
                 activePointerId = event.getPointerId(0)
                 suppressUpCommit = false
@@ -426,7 +435,10 @@ class KeyboardView @JvmOverloads constructor(
                 if (key != null && !suppressUpCommit && popup == null) {
                     when (key.key.kind) {
                         Layouts.Kind.SPACE -> onKeyOutput?.invoke(" ")
-                        Layouts.Kind.CHAR -> onKeyOutput?.invoke(key.key.output)
+                        Layouts.Kind.CHAR -> {
+                            lastCharacterAnchor = RectF(key.visual)
+                            onKeyOutput?.invoke(key.key.output)
+                        }
                         Layouts.Kind.BACKSPACE -> {
                             if (!backspaceConsumedOnDown && !backspaceRepeated) {
                                 onAction?.invoke(KeyboardAction.BACKSPACE)
@@ -508,6 +520,7 @@ class KeyboardView @JvmOverloads constructor(
                     setPadding((2 * density).toInt(), 0, (2 * density).toInt(), 0)
                     setBackgroundResource(R.drawable.bg_key_popup_state)
                     setOnClickListener {
+                        lastCharacterAnchor = RectF(key.visual)
                         dismissPopup()
                         onKeyOutput?.invoke(output)
                     }
@@ -571,10 +584,100 @@ class KeyboardView @JvmOverloads constructor(
         invalidate()
     }
 
+    /**
+     * يعرض الاقتراحات مجمّعة داخل بطاقة فوق آخر حرف مضغوط مباشرة،
+     * بدل الاكتفاء بشريط الاقتراحات البعيد أعلى الكيبورد.
+     */
+    fun showSuggestionsAboveLastKey(suggestions: List<String>) {
+        val anchor = lastCharacterAnchor ?: return
+        val items = suggestions.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(8)
+        if (items.isEmpty()) {
+            dismissSuggestionPopup()
+            return
+        }
+        if (!isAttachedToWindow) return
+
+        val density = resources.displayMetrics.density
+        val pad = (8 * density).toInt()
+        val cellHeight = (44 * density).toInt()
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundResource(R.drawable.bg_preview_card)
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        items.chunked(3).forEach { chunk ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            chunk.forEach { item ->
+                val tv = TextView(context).apply {
+                    text = item
+                    contentDescription = item
+                    textSize = 15f
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    minWidth = (64 * density).toInt()
+                    maxWidth = (120 * density).toInt()
+                    setTextColor(colors.label)
+                    setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+                    setBackgroundResource(R.drawable.bg_key_popup_state)
+                    setOnClickListener {
+                        dismissSuggestionPopup()
+                        lastCharacterAnchor = null
+                        onSuggestionSelected?.invoke(item)
+                    }
+                }
+                row.addView(tv, LinearLayout.LayoutParams(-2, cellHeight))
+            }
+            content.addView(row)
+        }
+
+        val maxWidth = (resources.displayMetrics.widthPixels - 2 * pad).coerceAtLeast(1)
+        val maxHeight = (resources.displayMetrics.heightPixels * 0.45f).toInt().coerceAtLeast(1)
+        content.measure(
+            MeasureSpec.makeMeasureSpec(maxWidth, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST)
+        )
+        val popupW = content.measuredWidth.coerceIn(1, maxWidth)
+        val popupH = content.measuredHeight.coerceIn(1, maxHeight)
+
+        dismissSuggestionPopup()
+        val win = PopupWindow(content, popupW, popupH, true)
+        win.isOutsideTouchable = true
+        win.elevation = 10f * density
+        win.setOnDismissListener { if (suggestionPopup === win) suggestionPopup = null }
+        suggestionPopup = win
+
+        val location = IntArray(2)
+        getLocationOnScreen(location)
+        val gap = (4 * density).roundToInt()
+        val maxX = (resources.displayMetrics.widthPixels - popupW).coerceAtLeast(0)
+        val popupX = (location[0] + anchor.centerX() - popupW / 2f).roundToInt().coerceIn(0, maxX)
+        val aboveY = (location[1] + anchor.top - popupH - gap).roundToInt()
+        val popupY = if (aboveY >= 0) aboveY
+            else (location[1] + anchor.bottom + gap).roundToInt().coerceAtLeast(0)
+        try {
+            win.showAtLocation(this, Gravity.NO_GRAVITY, popupX, popupY)
+        } catch (_: RuntimeException) {
+            dismissSuggestionPopup()
+        }
+    }
+
+    fun dismissSuggestionPopup() {
+        val old = suggestionPopup
+        suggestionPopup = null
+        old?.setOnDismissListener(null)
+        old?.dismiss()
+    }
+
     override fun onDetachedFromWindow() {
         cancelKeyCallbacks()
         activePointerId = -1
         dismissPopup()
+        dismissSuggestionPopup()
         super.onDetachedFromWindow()
     }
 
