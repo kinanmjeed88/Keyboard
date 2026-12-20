@@ -10,7 +10,10 @@ sealed class AiTask(val targetLang: String = "") {
     data object Lengthen : AiTask()
     data object Enrich : AiTask()
     data class ChangeTone(val tone: String) : AiTask(tone)
-    data class Translate(val language: String) : AiTask(language)
+    data class Translate(
+        val language: String,
+        val sourceLanguage: String = ""
+    ) : AiTask(language)
 
     fun systemPrompt(): String = when (this) {
         Proofread ->
@@ -27,8 +30,14 @@ sealed class AiTask(val targetLang: String = "") {
             "حسّن أسلوب النص التالي ووضوحه وترابطه وبلاغة التعبير مع الحفاظ على المعنى وبلغة النص الأصلية ودون حشو. أرجع النص النهائي فقط."
         is ChangeTone ->
             "غيّر نبرة النص التالي إلى: $tone. حافظ على المعنى والحقائق وبلغة النص الأصلية، وأرجع النص النهائي فقط دون شرح."
-        is Translate ->
-            "ترجم النص التالي بدقة وأسلوب طبيعي واحترافي إلى لغة: $language. أرجع الترجمة فقط دون أي مقدمات."
+        is Translate -> {
+            val cleanSource = sourceLanguage.trim()
+            if (cleanSource.isNotEmpty() && cleanSource != TranslationPolicy.AUTO_DETECT_SOURCE) {
+                "ترجم النص التالي بدقة وأسلوب طبيعي واحترافي من لغة: $cleanSource إلى لغة: $language. أرجع الترجمة فقط دون أي مقدمات."
+            } else {
+                "ترجم النص التالي بدقة وأسلوب طبيعي واحترافي إلى لغة: $language. أرجع الترجمة فقط دون أي مقدمات."
+            }
+        }
     }
 }
 

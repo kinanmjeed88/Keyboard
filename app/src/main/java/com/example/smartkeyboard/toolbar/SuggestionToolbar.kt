@@ -226,9 +226,28 @@ class SuggestionToolbar @JvmOverloads constructor(
         resizeHandle.visibility = GONE
         messageView.visibility = VISIBLE
         messageView.text = text
+        messageView.isClickable = false
+        messageView.setOnClickListener(null)
         messageView.setTextColor(
             context.getColor(if (isError) R.color.error else R.color.chip_text)
         )
+        if (autoHideMs > 0) postDelayed(hideMessageRunnable, autoHideMs)
+    }
+
+    /** Displays a one-tap confirmation prompt (e.g., opt-in proofread) before any network send. */
+    fun showActionPrompt(text: String, onAction: () -> Unit, autoHideMs: Long = 10_000L) {
+        removeCallbacks(hideMessageRunnable)
+        messageActive = true
+        setSuggestionScrollsVisible(false)
+        resizeHandle.visibility = GONE
+        messageView.visibility = VISIBLE
+        messageView.text = text
+        messageView.setTextColor(context.getColor(R.color.kb_accent))
+        messageView.isClickable = true
+        messageView.setOnClickListener {
+            clearMessage()
+            onAction()
+        }
         if (autoHideMs > 0) postDelayed(hideMessageRunnable, autoHideMs)
     }
 
@@ -236,6 +255,8 @@ class SuggestionToolbar @JvmOverloads constructor(
         if (text == null) {
             messageActive = false
             messageView.visibility = INVISIBLE
+            messageView.isClickable = false
+            messageView.setOnClickListener(null)
             resizeHandle.visibility = VISIBLE
             setSuggestionScrollsVisible(true)
             renderChips()
@@ -246,6 +267,8 @@ class SuggestionToolbar @JvmOverloads constructor(
         removeCallbacks(hideMessageRunnable)
         messageActive = false
         messageView.visibility = INVISIBLE
+        messageView.isClickable = false
+        messageView.setOnClickListener(null)
         resizeHandle.visibility = VISIBLE
         setSuggestionScrollsVisible(true)
         aiToolsButton.visibility = VISIBLE
@@ -304,6 +327,17 @@ class AiPreviewCard @JvmOverloads constructor(
         undoBtn.setOnClickListener { onUndo?.invoke() }
         closeBtn.setOnClickListener { onCancel?.invoke() }
         regenBtn.setOnClickListener { onRegenerate?.invoke() }
+    }
+
+    /** مرحلة البث المتدرج: يعرض النص الناتج أثناء التوليد قبل إتاحة التطبيق */
+    fun showStreaming(original: String, partial: String) {
+        beforeText.text = original
+        afterText.text = partial
+        applyBtn.visibility = GONE
+        undoBtn.visibility = GONE
+        closeBtn.visibility = VISIBLE
+        regenBtn.visibility = GONE
+        setCardVisible(true)
     }
 
     /** مرحلة المعاينة: قبل التطبيق */

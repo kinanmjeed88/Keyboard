@@ -41,6 +41,13 @@ data class BigramEntity(
     val count: Int = 1
 )
 
+/** Projection returned by a single JOIN query to avoid N+1 word lookups. */
+data class NextWordCandidate(
+    val word: String,
+    val displayWord: String,
+    val count: Int
+)
+
 @Dao
 interface WordDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -76,6 +83,13 @@ interface WordDao {
     /** Import changes spelling/recency but never inflates a word's learned frequency. */
     @Query("UPDATE words SET lastUsed = :now, displayWord = :displayWord WHERE word = :word")
     suspend fun updateImportedDisplay(word: String, displayWord: String, now: Long)
+
+    /** Removes the least-frequent, oldest words to bound local database growth. */
+    @Query(
+        "DELETE FROM words WHERE word IN (" +
+            "SELECT word FROM words ORDER BY count ASC, lastUsed ASC LIMIT :excess)"
+    )
+    suspend fun pruneLowest(excess: Int)
 }
 
 @Dao
@@ -89,6 +103,15 @@ interface BigramDao {
     @Query("SELECT * FROM bigrams WHERE prev = :prev ORDER BY count DESC LIMIT :limit")
     suspend fun topNext(prev: String, limit: Int): List<BigramEntity>
 
+    @Query(
+        "SELECT b.next AS word, COALESCE(NULLIF(w.displayWord, ''), b.next) AS displayWord, b.count AS count " +
+            "FROM bigrams b LEFT JOIN words w ON w.word = b.next " +
+            "WHERE b.prev = :prev " +
+            "ORDER BY b.count DESC, b.next ASC " +
+            "LIMIT :limit"
+    )
+    suspend fun topNextWithDisplay(prev: String, limit: Int): List<NextWordCandidate>
+
     @Query("SELECT * FROM bigrams ORDER BY id LIMIT :limit")
     suspend fun snapshot(limit: Int): List<BigramEntity>
 
@@ -97,6 +120,12 @@ interface BigramDao {
 
     @Query("DELETE FROM bigrams")
     suspend fun clear()
+
+    @Query(
+        "DELETE FROM bigrams WHERE prev NOT IN (SELECT word FROM words) " +
+            "OR next NOT IN (SELECT word FROM words)"
+    )
+    suspend fun pruneOrphans()
 }
 
 @Database(

@@ -3,6 +3,7 @@ package com.example.smartkeyboard.dictionary
 import android.content.Context
 import com.example.smartkeyboard.data.KeyboardDataEvents
 import java.util.Collections
+import java.util.PriorityQueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,23 +48,52 @@ object ArabicNormalizer {
             .filter { it.length >= 2 && it.any { c -> c.isLetter() } }
 }
 
-/** Prefix trie; access is synchronized because settings and IME can share it. */
+/** Pure sequential bigram chaining helper (JVM-testable without Room). */
+internal object BigramChainPolicy {
+    fun chain(previous: String?, normalizedWords: List<String>): List<Pair<String, String>> {
+        if (normalizedWords.isEmpty()) return emptyList()
+        val pairs = ArrayList<Pair<String, String>>(normalizedWords.size)
+        var prev = previous?.takeIf { it.isNotEmpty() }
+        for (word in normalizedWords) {
+            if (word.isEmpty()) continue
+            if (prev != null) pairs.add(prev to word)
+            prev = word
+        }
+        return pairs
+    }
+}
+
+/**
+ * Prefix trie with subtree max-count branch-and-bound and bounded min-heap top-K selection.
+ * Produces the exact same order as full sorting (higher count first, then lexicographical)
+ * while pruning dominated branches for large 50,000-word dictionaries.
+ */
 class Trie {
     private class Node {
         val children = HashMap<Char, Node>()
         var isWord = false
         var count = 0
+        var maxCount = 0
     }
 
     private val root = Node()
 
     @Synchronized
     fun insert(word: String, count: Int = 1) {
-        if (word.isEmpty()) return
+        if (word.isEmpty() || count <= 0) return
+        val path = ArrayList<Node>(word.length + 1)
         var node = root
-        for (ch in word) node = node.children.getOrPut(ch) { Node() }
+        path.add(node)
+        for (ch in word) {
+            node = node.children.getOrPut(ch) { Node() }
+            path.add(node)
+        }
         node.isWord = true
         node.count += count
+        val updatedCount = node.count
+        for (ancestor in path) {
+            if (updatedCount > ancestor.maxCount) ancestor.maxCount = updatedCount
+        }
     }
 
     @Synchronized
@@ -71,19 +101,40 @@ class Trie {
         if (prefix.isEmpty() || limit <= 0) return emptyList()
         var node = root
         for (ch in prefix) node = node.children[ch] ?: return emptyList()
-        val results = ArrayList<Pair<String, Int>>()
-        collect(node, StringBuilder(prefix), results)
-        return results.sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
-            .take(limit).map { it.first }
-    }
 
-    private fun collect(node: Node, path: StringBuilder, out: MutableList<Pair<String, Int>>) {
-        if (node.isWord) out.add(path.toString() to node.count)
-        for ((ch, child) in node.children) {
-            path.append(ch)
-            collect(child, path, out)
-            path.deleteCharAt(path.length - 1)
+        // Min-heap puts the worst retained candidate at the head (lowest count, then largest word).
+        val worstFirst = compareBy<Pair<String, Int>>({ it.second }).thenByDescending { it.first }
+        val heap = PriorityQueue<Pair<String, Int>>(limit.coerceAtLeast(1), worstFirst)
+
+        fun offer(word: String, count: Int) {
+            if (heap.size < limit) {
+                heap.add(word to count)
+            } else {
+                val worst = heap.peek() ?: return
+                if (count > worst.second || (count == worst.second && word < worst.first)) {
+                    heap.poll()
+                    heap.add(word to count)
+                }
+            }
         }
+
+        fun visit(current: Node, path: StringBuilder) {
+            val worst = if (heap.size == limit) heap.peek() else null
+            if (worst != null && current.maxCount < worst.second) return
+            if (current.isWord) offer(path.toString(), current.count)
+            for ((ch, child) in current.children) {
+                val threshold = if (heap.size == limit) heap.peek() else null
+                if (threshold != null && child.maxCount < threshold.second) continue
+                path.append(ch)
+                visit(child, path)
+                path.deleteCharAt(path.length - 1)
+            }
+        }
+
+        visit(node, StringBuilder(prefix))
+        return heap
+            .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+            .map { it.first }
     }
 
     @Synchronized
@@ -102,6 +153,7 @@ class Trie {
         root.children.clear()
         root.isWord = false
         root.count = 0
+        root.maxCount = 0
     }
 }
 
@@ -179,11 +231,9 @@ class LocalPredictor(context: Context) {
         ensureLoaded()
         if (!suggestionsEnabled) return emptyList()
         val rows = withContext(Dispatchers.IO) {
-            db.bigramDao().topNext(previous, limit).map { bigram ->
-                bigram to db.wordDao().find(bigram.next)?.displayWord
-            }
+            db.bigramDao().topNextWithDisplay(previous, limit)
         }
-        return rows.map { (bigram, display) -> displayForm(bigram.next, display) }
+        return rows.map { candidate -> displayForm(candidate.word, candidate.displayWord) }
             .distinct().take(limit)
     }
 
@@ -201,13 +251,17 @@ class LocalPredictor(context: Context) {
             ?.let { ArabicNormalizer.normalize(it) }
             ?.takeIf { it.isNotEmpty() }
 
+        val bigramPairs = BigramChainPolicy.chain(previous, candidates.map { it.second })
+
+        var pruned = false
         withContext(Dispatchers.IO) {
             if (!learningEnabled) return@withContext
             val now = System.currentTimeMillis()
+            var insertedNew = false
             for ((surface, normalized) in candidates) {
                 val existing = db.wordDao().find(normalized)
                 if (existing == null) {
-                    db.wordDao().insert(
+                    val inserted = db.wordDao().insert(
                         WordEntity(
                             word = normalized,
                             count = 1,
@@ -215,23 +269,32 @@ class LocalPredictor(context: Context) {
                             displayWord = surface
                         )
                     )
+                    if (inserted != -1L) insertedNew = true
                 } else {
                     db.wordDao().increment(normalized, surface, now)
                 }
             }
-            if (previous != null) {
-                for ((_, normalized) in candidates) {
-                    val inserted = db.bigramDao().insert(
-                        BigramEntity(prev = previous, next = normalized)
-                    )
-                    if (inserted == -1L) db.bigramDao().increment(previous, normalized)
+            for ((prev, next) in bigramPairs) {
+                val inserted = db.bigramDao().insert(BigramEntity(prev = prev, next = next))
+                if (inserted == -1L) db.bigramDao().increment(prev, next)
+            }
+            if (insertedNew) {
+                val excess = db.wordDao().count() - MAX_WORDS
+                if (excess > 0) {
+                    db.wordDao().pruneLowest(excess)
+                    db.bigramDao().pruneOrphans()
+                    pruned = true
                 }
             }
         }
         if (!learningEnabled) return
-        for ((surface, normalized) in candidates) {
-            displayForms[normalized] = surface
-            trie.insert(normalized)
+        if (pruned) {
+            reload()
+        } else {
+            for ((surface, normalized) in candidates) {
+                displayForms[normalized] = surface
+                trie.insert(normalized)
+            }
         }
     }
 
@@ -251,6 +314,6 @@ class LocalPredictor(context: Context) {
     }
 
     companion object {
-        private const val MAX_WORDS = 50_000
+        const val MAX_WORDS = 50_000
     }
 }

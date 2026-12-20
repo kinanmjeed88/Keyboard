@@ -3,16 +3,15 @@ package com.example.smartkeyboard.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
  * تخزين آمن لمفاتيح API وإعدادات الكيبورد الحساسة.
- * — الوثيقة §5: تشفير المفاتيح محلياً باستخدام Android Keystore.
- * — الكود التأسيسي §8.1 مع تطبيق ملاحظة §9 (التحقق من HTTPS عند الاستخدام).
+ * — يعتمد مباشرة على Android Keystore بـ AES-256-GCM عبر [KeystoreVault]
+ *   بدلاً من مكتبة `security-crypto` المتقادمة (alpha).
+ * — يفشل بشكل مغلق عند تعذر التشفير أو فك التشفير ولا يعود إلى نص عادي أبداً.
  */
 internal data class SecurePrefsState(
     val historyEnabled: Boolean,
@@ -26,58 +25,57 @@ internal data class SecurePrefsState(
 
 class SecurePrefs(context: Context) {
 
-    private val masterKey = MasterKey.Builder(context)
-        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-        .build()
+    // Fresh store name avoids colliding with legacy EncryptedSharedPreferences entries.
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(SECURE_STORE_NAME, Context.MODE_PRIVATE)
 
-    private val prefs = EncryptedSharedPreferences.create(
-        context,
-        "smart_kb_secure_prefs",
-        masterKey,
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-    )
+    // Non-secret UI values share one observable store across activity and IME instances.
+    private val heights: SharedPreferences =
+        context.applicationContext.getSharedPreferences(HEIGHTS_STORE_NAME, Context.MODE_PRIVATE)
 
+    /** Persistent encrypted clipboard history is opt-in (off by default). */
     var historyEnabled: Boolean
-        get() = prefs.getBoolean("history_enabled", true)
-        set(value) = prefs.edit().putBoolean("history_enabled", value).apply()
+        get() = prefs.getBoolean(KEY_HISTORY_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_HISTORY_ENABLED, value).apply()
 
     val clipData: String
-        get() = prefs.getString("clip_data", "[]") ?: "[]"
+        get() = readEncrypted(KEY_CLIP_DATA, "[]")
 
     suspend fun readClipData(): String = withContext(Dispatchers.IO) {
         ClipboardStorage.mutex.withLock { clipData }
     }
 
-    /** Returns false without publishing a successful write when Android rejects the commit. */
+    /** Returns false without publishing a successful write when encryption or commit fails. */
     suspend fun writeClipData(value: String): Boolean = withContext(Dispatchers.IO) {
         ClipboardStorage.mutex.withLock {
-            prefs.edit().putString("clip_data", value).commit()
+            val editor = prefs.edit()
+            if (!putEncrypted(editor, KEY_CLIP_DATA, value)) return@withLock false
+            editor.commit()
         }
     }
 
-    fun saveConnection(key: String, url: String, model: String) {
-        prefs.edit().putString("api_key", key).putString("base_url", url)
-            .putString("model_name", model).apply()
+    /** Stores encrypted API credentials; returns false if encryption or commit fails. */
+    fun saveConnection(key: String, url: String, model: String): Boolean {
+        val editor = prefs.edit()
+        if (!putEncrypted(editor, KEY_API_KEY, key)) return false
+        if (!putEncrypted(editor, KEY_BASE_URL, url)) return false
+        if (!putEncrypted(editor, KEY_MODEL_NAME, model)) return false
+        return editor.commit()
     }
 
     val apiKey: String
-        get() = prefs.getString("api_key", "") ?: ""
+        get() = readEncrypted(KEY_API_KEY, "")
 
     val baseUrl: String
-        get() = prefs.getString("base_url", "https://api.openai.com/v1")
-            ?: "https://api.openai.com/v1"
+        get() = readEncrypted(KEY_BASE_URL, DEFAULT_BASE_URL).ifBlank { DEFAULT_BASE_URL }
 
     val modelName: String
-        get() = prefs.getString("model_name", "gpt-4o-mini") ?: "gpt-4o-mini"
-
-    // Non-secret UI values share one observable store across activity and IME instances.
-    private val heights = context.getSharedPreferences("keyboard_heights", Context.MODE_PRIVATE)
+        get() = readEncrypted(KEY_MODEL_NAME, DEFAULT_MODEL_NAME).ifBlank { DEFAULT_MODEL_NAME }
 
     fun getKeyboardHeightDp(orientation: Int): Int {
         val key = if (orientation == Configuration.ORIENTATION_LANDSCAPE) "h_land" else "h_port"
         val defaultHeight = if (orientation == Configuration.ORIENTATION_LANDSCAPE) 210 else 280
-        return heights.getInt(key, prefs.getInt(key, defaultHeight)).coerceIn(180, 420)
+        return heights.getInt(key, defaultHeight).coerceIn(180, 420)
     }
 
     fun observeHeight(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
@@ -92,7 +90,7 @@ class SecurePrefs(context: Context) {
     }
 
     fun removeKey() {
-        prefs.edit().remove("api_key").apply()
+        prefs.edit().remove(KEY_API_KEY).apply()
     }
 
     /** Internal synchronous snapshot used only by verified export/restore, never serialized whole. */
@@ -108,18 +106,48 @@ class SecurePrefs(context: Context) {
 
     /** Commit both stores on the IO dispatcher; the backup repository verifies and rolls back on failure. */
     internal fun restoreState(state: SecurePrefsState): Boolean {
-        val secureWritten = prefs.edit()
-            .putBoolean("history_enabled", state.historyEnabled)
-            .putString("clip_data", state.clipData)
-            .putString("api_key", state.apiKey)
-            .putString("base_url", state.baseUrl)
-            .putString("model_name", state.modelName)
-            .commit()
+        val secureEditor = prefs.edit().putBoolean(KEY_HISTORY_ENABLED, state.historyEnabled)
+        if (!putEncrypted(secureEditor, KEY_CLIP_DATA, state.clipData)) return false
+        if (!putEncrypted(secureEditor, KEY_API_KEY, state.apiKey)) return false
+        if (!putEncrypted(secureEditor, KEY_BASE_URL, state.baseUrl)) return false
+        if (!putEncrypted(secureEditor, KEY_MODEL_NAME, state.modelName)) return false
+        val secureWritten = secureEditor.commit()
         val heightsWritten = heights.edit()
             .putInt("h_port", state.heightPortraitDp.coerceIn(180, 420))
             .putInt("h_land", state.heightLandscapeDp.coerceIn(180, 420))
             .commit()
         return secureWritten && heightsWritten
+    }
+
+    private fun readEncrypted(key: String, defaultValue: String): String {
+        val blob = prefs.getString(key, null) ?: return defaultValue
+        return KeystoreVault.decrypt(blob) ?: defaultValue
+    }
+
+    private fun putEncrypted(
+        editor: SharedPreferences.Editor,
+        key: String,
+        plainValue: String
+    ): Boolean {
+        if (plainValue.isEmpty()) {
+            editor.remove(key)
+            return true
+        }
+        val encrypted = KeystoreVault.encrypt(plainValue) ?: return false
+        editor.putString(key, encrypted)
+        return true
+    }
+
+    companion object {
+        const val SECURE_STORE_NAME = "smart_kb_secure_store"
+        const val HEIGHTS_STORE_NAME = "keyboard_heights"
+        private const val KEY_HISTORY_ENABLED = "history_enabled"
+        private const val KEY_CLIP_DATA = "clip_data"
+        private const val KEY_API_KEY = "api_key"
+        private const val KEY_BASE_URL = "base_url"
+        private const val KEY_MODEL_NAME = "model_name"
+        private const val DEFAULT_BASE_URL = "https://api.openai.com/v1"
+        private const val DEFAULT_MODEL_NAME = "gpt-4o-mini"
     }
 }
 
@@ -141,7 +169,8 @@ data class AppSettingsSnapshot(
  */
 class AppSettings(context: Context) {
 
-    private val prefs = context.getSharedPreferences("smart_kb_settings", Context.MODE_PRIVATE)
+    private val prefs =
+        context.applicationContext.getSharedPreferences("smart_kb_settings", Context.MODE_PRIVATE)
 
     fun observe(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -207,10 +236,35 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("clipboard_quick_action_enabled", true)
         set(value) = prefs.edit().putBoolean("clipboard_quick_action_enabled", value).apply()
 
-    /** Automatic network proofreading is opt-in and off after a fresh install. */
+    /**
+     * Opt-in prompt after sentence punctuation. When enabled, the IME surfaces
+     * a one-tap confirmation chip instead of sending text silently.
+     */
     var autoProofreadEnabled: Boolean
         get() = prefs.getBoolean("auto_proofread", false)
         set(value) = prefs.edit().putBoolean("auto_proofread", value).apply()
+
+    /** Optional SSE streaming for AI responses (falls back cleanly to JSON). */
+    var aiStreamingEnabled: Boolean
+        get() = prefs.getBoolean("ai_streaming_enabled", false)
+        set(value) = prefs.edit().putBoolean("ai_streaming_enabled", value).apply()
+
+    /** Explicit policy switch for delegating system paste into sensitive fields. */
+    var allowSensitivePaste: Boolean
+        get() = prefs.getBoolean("allow_sensitive_paste", false)
+        set(value) = prefs.edit().putBoolean("allow_sensitive_paste", value).apply()
+
+    /** Last selected translation target language codes (most recent first). */
+    var recentTranslateLanguages: List<String>
+        get() = prefs.getString("recent_translate_langs", "")
+            ?.split(",")?.filter { it.isNotBlank() }.orEmpty()
+        set(value) = prefs.edit().putString("recent_translate_langs", value.joinToString(",")).apply()
+
+    /** Selected source language label for translation ("كشف تلقائي" by default). */
+    var translateSourceLanguage: String
+        get() = prefs.getString("translate_source_lang", DEFAULT_TRANSLATE_SOURCE)
+            ?.takeIf { it.isNotBlank() } ?: DEFAULT_TRANSLATE_SOURCE
+        set(value) = prefs.edit().putString("translate_source_lang", value).apply()
 
     fun snapshot() = AppSettingsSnapshot(
         themeMode = themeMode,
@@ -229,6 +283,7 @@ class AppSettings(context: Context) {
         const val DEFAULT_TOOLS_ORDER =
             "settings,translate,select_all,cut,undo,redo,number_row,numerals,haptics," +
                 "learning,suggestions,ai_enabled,clipboard_quick,auto_proofread"
+        const val DEFAULT_TRANSLATE_SOURCE = "كشف تلقائي"
     }
 
     /** A single synchronous commit gives restore one verifiable settings generation. */
