@@ -8,6 +8,7 @@ import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
+import android.view.DragEvent
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -93,13 +94,9 @@ class SmartKeyboardService : InputMethodService() {
     private var toolbar: SuggestionToolbar? = null
     private var keyboard: KeyboardView? = null
     private var keyboardContainer: FrameLayout? = null
-    private var dragLayer: FrameLayout? = null
     private var stripActionIds: MutableList<String> = mutableListOf()
     private var toolsActionIds: MutableList<String> = mutableListOf()
     private val stripButtons: MutableList<View> = mutableListOf()
-    private var dragGhost: View? = null
-    private var dragActionId: String? = null
-    private var dragHighlightSlot: Int = -1
     /** Tool held in tap-to-swap selection; tapping a strip slot swaps with it. */
     private var pendingSwapToolId: String? = null
     private var configuredKeyboardHeightDp: Int? = null
@@ -287,7 +284,6 @@ class SmartKeyboardService : InputMethodService() {
         val tb: SuggestionToolbar = view.findViewById(R.id.suggestion_toolbar)
         val kv: KeyboardView = view.findViewById(R.id.keyboard_view)
         val cont: FrameLayout = view.findViewById(R.id.keyboard_container)
-        dragLayer = view.findViewById(R.id.drag_layer)
         val pickerContainer: FrameLayout = view.findViewById(R.id.emoji_picker_container)
         val emojiPanelView: View = view.findViewById(R.id.emoji_panel)
         val card: AiPreviewCard = view.findViewById(R.id.preview_card)
@@ -402,10 +398,7 @@ class SmartKeyboardService : InputMethodService() {
             else action.copy(run = { closeTools(); action.run() })
         }
         val panel = ToolPanel(container.context, title, columns, items, back)
-        panel.onActionDragStart = { action, source -> startToolDrag(action, source) }
-        panel.onActionDragMove = { rawX, rawY -> moveToolDrag(rawX, rawY) }
-        panel.onActionDragEnd = { endToolDrag() }
-        panel.onActionDragCancel = { cancelToolDrag() }
+        panel.onActionDragMissed = { action -> action.id?.let { setPendingSwap(it) } }
         panel.onActionSelectionTap = { action -> handleSelectionTap(action) }
         tools = panel
         container.addView(panel, FrameLayout.LayoutParams(-1, -1))
@@ -731,6 +724,40 @@ class SmartKeyboardService : InputMethodService() {
             slot.layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
             slot.setOnClickListener { performStripAction(def.id) }
             slot.setOnLongClickListener { performStripLongClick(def.id) }
+            slot.setOnDragListener { v, event ->
+                when (event.action) {
+                    DragEvent.ACTION_DRAG_STARTED -> true
+                    DragEvent.ACTION_DRAG_ENTERED -> {
+                        v.scaleX = 1.18f
+                        v.scaleY = 1.18f
+                        true
+                    }
+                    DragEvent.ACTION_DRAG_EXITED -> {
+                        v.scaleX = 1f
+                        v.scaleY = 1f
+                        true
+                    }
+                    DragEvent.ACTION_DROP -> {
+                        v.scaleX = 1f
+                        v.scaleY = 1f
+                        val toolId = event.localState as? String
+                        val slotIndex = stripButtons.indexOf(v)
+                        if (toolId != null && slotIndex >= 0) {
+                            setPendingSwap(null)
+                            swapStripWithTool(toolId, slotIndex)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    DragEvent.ACTION_DRAG_ENDED -> {
+                        v.scaleX = 1f
+                        v.scaleY = 1f
+                        true
+                    }
+                    else -> true
+                }
+            }
             row.addView(slot)
             stripButtons.add(slot)
         }
@@ -795,78 +822,6 @@ class SmartKeyboardService : InputMethodService() {
         renderStripButtons()
         tools?.setActions(keyboardToolActions())
         updateAiState()
-    }
-
-    private fun startToolDrag(action: Action, source: View) {
-        val id = action.id ?: return
-        // Guarantee the strip is laid out and visible as the drop target.
-        updateSuggestionStripVisibility()
-        val def = buildToolRegistry()[id] ?: return
-        cleanupToolDrag()
-        dragActionId = id
-        val size = (48 * resources.displayMetrics.density).toInt()
-        val ghost = makeStripSlotView(def)
-        ghost.layoutParams = FrameLayout.LayoutParams(size, size)
-        dragLayer?.addView(ghost)
-        dragGhost = ghost
-        val location = IntArray(2)
-        source.getLocationOnScreen(location)
-        moveToolDrag(location[0] + source.width / 2f, location[1] + source.height / 2f)
-    }
-
-    private fun moveToolDrag(rawX: Float, rawY: Float) {
-        val ghost = dragGhost
-        val layer = dragLayer
-        if (ghost != null && layer != null) {
-            val location = IntArray(2)
-            layer.getLocationOnScreen(location)
-            ghost.translationX = rawX - location[0] - ghost.layoutParams.width / 2f
-            ghost.translationY = rawY - location[1] - ghost.layoutParams.height / 2f
-        }
-        var hit = -1
-        val dropPad = (8 * resources.displayMetrics.density).toInt()
-        stripButtons.forEachIndexed { index, button ->
-            val rect = Rect()
-            if (button.getGlobalVisibleRect(rect)) {
-                rect.inset(-dropPad, -dropPad)
-                if (rect.contains(rawX.toInt(), rawY.toInt())) hit = index
-            }
-        }
-        if (hit != dragHighlightSlot) {
-            stripButtons.forEachIndexed { index, button ->
-                val scale = if (index == hit) 1.18f else 1f
-                button.scaleX = scale
-                button.scaleY = scale
-            }
-            dragHighlightSlot = hit
-        }
-    }
-
-    private fun endToolDrag() {
-        val toolId = dragActionId
-        val slot = dragHighlightSlot
-        cleanupToolDrag()
-        if (toolId != null && slot in stripActionIds.indices) {
-            setPendingSwap(null)
-            swapStripWithTool(toolId, slot)
-        } else if (toolId != null) {
-            // Released off the strip (or long-press-and-release): keep the tool
-            // selected so simply tapping a strip button completes the swap.
-            setPendingSwap(toolId)
-        }
-    }
-
-    private fun cancelToolDrag() = cleanupToolDrag()
-
-    private fun cleanupToolDrag() {
-        dragGhost?.let { dragLayer?.removeView(it) }
-        dragGhost = null
-        dragActionId = null
-        dragHighlightSlot = -1
-        stripButtons.forEach {
-            it.scaleX = 1f
-            it.scaleY = 1f
-        }
     }
 
     private fun bindTools(bar: SuggestionToolbar) {

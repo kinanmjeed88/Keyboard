@@ -1,17 +1,20 @@
 package com.example.smartkeyboard.toolbar
 
+import android.content.ClipData
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Rect
-import android.graphics.drawable.ColorDrawable
+import android.graphics.Paint
+import android.graphics.Point
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.util.TypedValue
+import android.view.DragEvent
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.HapticFeedbackConstants
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -50,34 +53,13 @@ internal class ToolPanel(
         val id: String? = null
     )
 
-    var onActionDragStart: ((Action, View) -> Unit)? = null
-    var onActionDragMove: ((Float, Float) -> Unit)? = null
-    var onActionDragEnd: (() -> Unit)? = null
-    var onActionDragCancel: (() -> Unit)? = null
+    /** Fired when a framework drag from this panel ends without a drop (miss). */
+    var onActionDragMissed: ((Action) -> Unit)? = null
     var onActionSelectionTap: ((Action) -> Unit)? = null
     private var selectedActionId: String? = null
     private var selectedViewRef: View? = null
     private var selectedPrevForeground: android.graphics.drawable.Drawable? = null
-    private var dragCandidateView: View? = null
-    private var dragCandidateAction: Action? = null
-    private var dragDownTimeMs = 0L
-    private var dragDownX = 0f
-    private var dragDownY = 0f
-    private var dragLastRawX = 0f
-    private var dragLastRawY = 0f
-    private var dragActive = false
     private val draggableViews = mutableListOf<View>()
-    private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
-    private val touchSlopPx: Int = ViewConfiguration.get(context).scaledTouchSlop
-    /** Beyond this travel before the pickup timeout the gesture is a scroll, not a drag. */
-    private val scrollIntentPx: Int =
-        maxOf(touchSlopPx * 3, (48 * resources.displayMetrics.density).toInt())
-
-    private val dragPickupRunnable = Runnable {
-        if (!dragActive && dragCandidateAction != null) {
-            startDragCandidate(dragLastRawX, dragLastRawY)
-        }
-    }
 
     private val listStyle = columns == 1
     private val content = LinearLayout(context).apply {
@@ -180,136 +162,73 @@ internal class ToolPanel(
     }
 
     /**
-     * Drag-to-strip is driven here, above the inner ScrollView.
-     *
-     * Pressing a tagged item disallows ScrollView interception while pickup
-     * is pending, so slow drift during the hold cannot cancel it. At the
-     * long-press timeout the item lifts (ghost + haptic) even before any
-     * movement; travelling past a generous threshold before the timeout
-     * declares a scroll instead. Once lifted, the panel intercepts the
-     * stream and forwards raw coordinates until drop/cancel.
-     * Rows/cells carry their [Action] as their view tag.
+     * Dragging uses the framework drag-and-drop API (the modern standard):
+     * a long-press starts a system-managed drag with a strip-styled shadow,
+     * strip slots receive DRAG_DROP, and a missed drop (DRAG_ENDED without a
+     * result) falls back to tap-to-swap selection. No manual touch tracking:
+     * the system owns the gesture, so ScrollView interception and raw
+     * coordinate math can no longer break pickup or following.
      */
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                removeCallbacks(dragPickupRunnable)
-                dragActive = false
-                clearDragCandidate()
-                dragDownTimeMs = ev.eventTime
-                dragDownX = ev.x
-                dragDownY = ev.y
-                dragLastRawX = ev.rawX
-                dragLastRawY = ev.rawY
-                val hit = findCandidateAt(ev.rawX, ev.rawY)
-                dragCandidateView = hit
-                dragCandidateAction = (hit?.tag as? Action)?.takeIf { it.id != null }
-                if (dragCandidateAction != null) {
-                    scrollView.requestDisallowInterceptTouchEvent(true)
-                    postDelayed(dragPickupRunnable, longPressTimeoutMs)
-                }
-                return false
+    private fun attachDragStart(view: View, action: Action) {
+        if (action.id == null) return
+        view.setOnLongClickListener {
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            val clip = ClipData.newPlainText("keyboard-tool", action.label)
+            view.startDragAndDrop(clip, stripShadowBuilder(action), action.id, 0)
+            true
+        }
+        view.setOnDragListener { _, event ->
+            if (event.action == DragEvent.ACTION_DRAG_ENDED && !event.result) {
+                onActionDragMissed?.invoke(action)
             }
-            MotionEvent.ACTION_MOVE -> {
-                if (dragCandidateAction != null || dragActive) {
-                    dragLastRawX = ev.rawX
-                    dragLastRawY = ev.rawY
-                }
-                if (dragActive) return true
-                if (dragCandidateAction != null) {
-                    if (ev.eventTime - dragDownTimeMs >= longPressTimeoutMs) {
-                        startDragCandidate(ev.rawX, ev.rawY)
-                        return true
-                    }
-                    val dx = ev.x - dragDownX
-                    val dy = ev.y - dragDownY
-                    if (dx * dx + dy * dy > scrollIntentPx * scrollIntentPx) {
-                        // Travelled far before the pickup timeout: this is a scroll.
-                        clearDragCandidate()
-                    }
-                }
-                return false
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                if (dragActive) return true
-                clearDragCandidate()
-                return false
-            }
-            MotionEvent.ACTION_UP -> {
-                if (dragActive) return true
-                val heldLongEnough = ev.eventTime - dragDownTimeMs >= longPressTimeoutMs
-                return if (dragCandidateAction != null && heldLongEnough) {
-                    startDragCandidate(ev.rawX, ev.rawY)
-                    finishDrag(ev.rawX, ev.rawY, cancelled = false)
-                    true
-                } else {
-                    clearDragCandidate()
-                    false
-                }
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                clearDragCandidate()
-                return dragActive
-            }
-            else -> return dragActive
+            true
         }
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!dragActive) return super.onTouchEvent(event)
-        when (event.actionMasked) {
-            MotionEvent.ACTION_MOVE -> onActionDragMove?.invoke(event.rawX, event.rawY)
-            MotionEvent.ACTION_UP -> finishDrag(event.rawX, event.rawY, cancelled = false)
-            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN ->
-                finishDrag(event.rawX, event.rawY, cancelled = true)
+    private fun stripShadowBuilder(action: Action): View.DragShadowBuilder {
+        val background = ContextCompat.getDrawable(context, R.drawable.tool_circle)
+        val iconDrawable = action.icon?.let { res ->
+            ContextCompat.getDrawable(context, res)?.mutate()?.apply { setTint(Color.WHITE) }
         }
-        return true
+        return StripShadowBuilder(background, iconDrawable, action.symbol, dp(48))
     }
 
-    override fun onDetachedFromWindow() {
-        super.onDetachedFromWindow()
-        removeCallbacks(dragPickupRunnable)
-        val wasActive = dragActive
-        dragActive = false
-        clearDragCandidate()
-        if (wasActive) onActionDragCancel?.invoke()
-    }
+    /** Strip-style drag shadow: the same blue circle, white glyph centered. */
+    private class StripShadowBuilder(
+        private val background: Drawable?,
+        private val icon: Drawable?,
+        private val symbol: String,
+        private val sizePx: Int
+    ) : View.DragShadowBuilder() {
+        override fun onProvideShadowMetrics(size: Point, touchPoint: Point) {
+            size.set(sizePx, sizePx)
+            touchPoint.set(sizePx / 2, sizePx / 2)
+        }
 
-    private fun startDragCandidate(rawX: Float, rawY: Float) {
-        val action = dragCandidateAction ?: return
-        val view = dragCandidateView ?: return
-        dragActive = true
-        removeCallbacks(dragPickupRunnable)
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        onActionDragStart?.invoke(action, view)
-        onActionDragMove?.invoke(rawX, rawY)
-    }
-
-    private fun finishDrag(rawX: Float, rawY: Float, cancelled: Boolean) {
-        if (!cancelled) onActionDragMove?.invoke(rawX, rawY)
-        dragActive = false
-        clearDragCandidate()
-        if (cancelled) onActionDragCancel?.invoke() else onActionDragEnd?.invoke()
-    }
-
-    private fun clearDragCandidate() {
-        removeCallbacks(dragPickupRunnable)
-        scrollView.requestDisallowInterceptTouchEvent(false)
-        dragCandidateView = null
-        dragCandidateAction = null
-    }
-
-    /** Framework-geometry hit test over registered tagged rows/cells (scroll-safe). */
-    private fun findCandidateAt(rawX: Float, rawY: Float): View? {
-        val rect = Rect()
-        for (view in draggableViews) {
-            if (view.getGlobalVisibleRect(rect) &&
-                rect.contains(rawX.toInt(), rawY.toInt())
-            ) {
-                return view
+        override fun onDrawShadow(canvas: Canvas) {
+            background?.apply {
+                setBounds(0, 0, sizePx, sizePx)
+                draw(canvas)
+            }
+            val drawable = icon
+            if (drawable != null) {
+                val inset = sizePx / 4
+                drawable.setBounds(inset, inset, sizePx - inset, sizePx - inset)
+                drawable.draw(canvas)
+            } else {
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    typeface = Typeface.DEFAULT_BOLD
+                    textSize = sizePx * 0.34f
+                    textAlign = Paint.Align.CENTER
+                }
+                val metrics = paint.fontMetrics
+                canvas.drawText(
+                    symbol, sizePx / 2f,
+                    sizePx / 2f - (metrics.ascent + metrics.descent) / 2f, paint
+                )
             }
         }
-        return null
     }
 
     /** Highlights the selected tool cell (tap-to-swap); null clears the highlight. */
@@ -377,6 +296,7 @@ internal class ToolPanel(
         applyRipple(this)
         setOnClickListener { onActionClicked(action) }
         tag = action
+        attachDragStart(this, action)
 
         addView(icon(action, 48))
         val labels = LinearLayout(context).apply {
@@ -441,6 +361,7 @@ internal class ToolPanel(
                     applyRipple(this)
                     setOnClickListener { onActionClicked(action) }
                     tag = action
+                    attachDragStart(this, action)
                     addView(icon(action, 44))
                     val labelColor = if (action.selected == false) {
                         context.getColor(R.color.preview_before)

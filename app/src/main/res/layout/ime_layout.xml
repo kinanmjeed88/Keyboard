@@ -62,11 +62,4 @@
         </FrameLayout>
     </LinearLayout>
 
-    <!-- طبقة شبح السحب: تحمل نسخة الزر المسحوب فوق الشريط العلوي أثناء الاستبدال -->
-    <FrameLayout
-        android:id="@+id/drag_layer"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:clickable="false"
-        android:focusable="false" />
 </FrameLayout>
