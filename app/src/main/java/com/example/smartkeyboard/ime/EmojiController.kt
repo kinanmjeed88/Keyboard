@@ -18,7 +18,8 @@ internal class EmojiController(
     private val onVisibilityChanged: () -> Unit,
     private val keyboardView: () -> View?
 ) {
-    private var emojiPicker: EmojiPickerView? = null
+    internal var emojiPicker: EmojiPickerView? = null
+        private set
     private var emojiPickerContainer: FrameLayout? = null
     private var emojiPanel: View? = null
     private var creationPending = false
@@ -51,7 +52,15 @@ internal class EmojiController(
         }
     }
 
-    private fun ensurePicker() {
+    internal fun setTargetsForTest(container: FrameLayout, panel: View? = null) {
+        emojiPicker = null
+        emojiPickerContainer = container
+        emojiPanel = panel
+        lastWidth = -1
+        lastHeight = -1
+    }
+
+    internal fun ensurePicker() {
         if (emojiPicker != null || creationPending) return
         val container = emojiPickerContainer ?: return
         val compatReady = !EmojiCompat.isConfigured() ||
@@ -97,7 +106,7 @@ internal class EmojiController(
         emojiPicker = picker
     }
 
-    private fun refreshGridAfterLayout() {
+    internal fun refreshGridAfterLayout() {
         val panel = emojiPanel ?: return
         val picker = emojiPicker ?: return
         panel.doOnLayout {

@@ -24,6 +24,7 @@ class AiProviderTest {
     @Before
     fun setUp() {
         val heldCert = HeldCertificate.Builder()
+            .commonName("127.0.0.1")
             .addSubjectAlternativeName("127.0.0.1")
             .build()
         val serverCerts = HandshakeCertificates.Builder()
@@ -36,7 +37,9 @@ class AiProviderTest {
         server = MockWebServer()
         server.useHttps(serverCerts.sslSocketFactory(), false)
         server.start(InetAddress.getByName("127.0.0.1"), 0)
-        baseUrl = server.url("/v1").toString().trimEnd('/')
+        // Build explicitly with IP literal because server.url() can resolve to "localhost",
+        // which ChatEndpoint.resolve() rejects (requires a dot in host).
+        baseUrl = "https://127.0.0.1:${server.port}/v1"
 
         client = OkHttpClient.Builder()
             .followRedirects(false)
@@ -67,7 +70,7 @@ class AiProviderTest {
                 .setBody("""{"choices":[{"message":{"content":"  مرحبا بالعالم  "}}]}""")
         )
         val result = provider().run(AiTask.Proofread, "مرحبا")
-        assertTrue(result.isSuccess)
+        assertTrue("Expected success but got: ${result.exceptionOrNull()?.message}", result.isSuccess)
         assertEquals("مرحبا بالعالم", result.getOrNull())
         val req = server.takeRequest()
         assertEquals("Bearer $secretKey", req.getHeader("Authorization"))
@@ -159,7 +162,7 @@ class AiProviderTest {
         )
         val snapshots = mutableListOf<String>()
         val result = provider().runStreaming(AiTask.Proofread, "مرحب") { snapshots.add(it) }
-        assertTrue(result.isSuccess)
+        assertTrue("Expected streaming success but got: ${result.exceptionOrNull()?.message}", result.isSuccess)
         assertEquals("مرحباً", result.getOrNull())
         assertEquals(listOf("مرح", "مرحباً"), snapshots)
         val sentBody = server.takeRequest().body.readUtf8()
@@ -176,7 +179,7 @@ class AiProviderTest {
         )
         val snapshots = mutableListOf<String>()
         val result = provider().runStreaming(AiTask.Proofread, "نص") { snapshots.add(it) }
-        assertTrue(result.isSuccess)
+        assertTrue("Expected JSON fallback success but got: ${result.exceptionOrNull()?.message}", result.isSuccess)
         assertEquals("نتيجة كاملة", result.getOrNull())
         assertEquals(listOf("نتيجة كاملة"), snapshots)
     }
