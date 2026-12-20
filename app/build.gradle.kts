@@ -129,7 +129,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    // Direct AndroidKeyStore AES-256-GCM encryption is implemented in KeystoreVault.kt
+    // (replaces deprecated alpha androidx.security:security-crypto).
     // EmojiCompat يُستخدم مباشرة في SmartKeyboardService (فحص جاهزية التحميل
     // قبل إنشاء المنتقي)، وهو من مكتبة emoji2 المنفصلة وغير مكشوفة للمستهلك
     // عبر emojipicker — لذا تُصرَّح الاعتمادية مباشرة بنفس الإصدار.
@@ -158,8 +159,11 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
-    // اختبارات الوحدات (Trie والتطبيع العربي — توصية الوثيقة §9)
+    // اختبارات الوحدات (Trie والتطبيع العربي وعميل AI عبر MockWebServer HTTPS)
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
+    testImplementation("org.json:json:20240303")
 
     // اختبارات الأجهزة: فتح الشاشة فعلياً على محاكي — يفشل بأي تعطل عند
     // الفتح (نفس سيناريو المستخدم) ويعيد نص الخطأ عبر سجلات CI.

@@ -114,6 +114,21 @@ class ImePolicyTest {
     }
 
     @Test
+    fun financialAndVerificationHintsBlockSensitiveFieldsWithoutFalsePositives() {
+        val noSuggestionsFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        for (hint in listOf("OTP", "Card CVV", "IBAN", "رقم البطاقة", "رمز التحقق", "كود التحقق")) {
+            val policy = InputHelper.evaluate(noSuggestionsFlags, 0, hint)
+            assertTrue("Expected sensitive policy for '$hint'", policy.sensitive)
+            assertTrue(policy.clipboardBlocked)
+            assertTrue(policy.manualAiBlocked)
+        }
+
+        val ordinary = InputHelper.evaluate(noSuggestionsFlags, 0, "تحقق من رسالتك قبل الإرسال")
+        assertFalse("Ordinary hint must not be falsely classified as a secret", ordinary.sensitive)
+        assertFalse(ordinary.manualAiBlocked)
+    }
+
+    @Test
     fun prefixRetainsArabicMarksAndApostrophes() {
         val text = "قال reader's بَ"
         assertEquals("بَ", text.substring(InputHelper.wordStartBefore(text)))

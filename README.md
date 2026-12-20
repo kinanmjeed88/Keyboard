@@ -11,9 +11,7 @@
 ## تأكيد فهم الوثيقة (باختصار)
 
 - **البناء:** Kotlin أصلي + Views/Custom View للكيبورد، وJetpack Compose للإعدادات.
-- **الذكاء الاصطناعي:** نموذج BYOK بمفتاح مخزّن مشفر عبر Android Keystore،
-  عبر واجهة Chat Completions، مع إرسال يدوي صريح؛ والتدقيق التلقائي اختيار opt-in
-  معطل افتراضيًا ويحتاج مراجعة مستقلة لاشتراط «إجراء مباشر» في §5.
+- **الذكاء الاصطناعي:** نموذج BYOK بمفتاح مخزّن مشفراً مباشرةً عبر **Android Keystore (`AES-256-GCM`)** عبر `data/KeystoreVault.kt` (دون اعتمادية `security-crypto` المتقادمة)، عبر واجهة Chat Completions، مع إرسال يدوي صريح وبث متدرج اختياري (SSE Streaming). حتى خيار اقتراح التدقيق بعد علامات الترقيم (معطل افتراضيًا) يعرض زر تأكيد بضغطة واحدة فقط ولا يرسل تلقائيًا.
 - **المتطلبات الثلاثة عشر (§3.1–3.13):** تدقيق + معاينة قبل/بعد + تراجع،
   رد ذكي من الحافظة، اختصار/إثراء، ترجمة، تنبؤ محلي (Room + Trie + N-grams)،
   إيموجي، سحب تغيير الارتفاع، ثيم ليلي/نهاري/تلقائي، مفاتيح بفراغ وHit Box موسّع،
@@ -29,8 +27,9 @@
 
 | المتطلب | الملف |
 |---|---|
-| دورة حياة IME، جمع النص، التطبيق والتراجع | `ime/SmartKeyboardService.kt` |
-| كشف الحقول الحساسة | `ime/InputHelper.kt` |
+| دورة حياة IME، جمع النص، والسياسات | `ime/SmartKeyboardService.kt` (+ متحكمات `AiController`, `ToolStripController`, `ClipboardController`, `EmojiController`, `VoiceController`) |
+| لوحة الترجمة المطوّرة (بحث، مصدر، أخيرة، ترجمة الحافظة) | `ime/TranslationPanel.kt` + `ai/TranslationPolicy.kt` |
+| كشف الحقول الحساسة (كلمات المرور + تلميحات OTP/CVV/IBAN) | `ime/InputHelper.kt` |
 | صفوف اللوحات، RTL/LTR، 123/١٢٣ | `keyboard/Layouts.kt` |
 | الرسم واللمس، Hit Box، مقبض الارتفاع، الضغط المطول | `keyboard/KeyboardView.kt` |
 | الشريط الثابت + زر AI + بطاقة المعاينة | `toolbar/SuggestionToolbar.kt` (+`AiPreviewCard`) |
@@ -39,12 +38,12 @@
 | كيانات Room/DAO/قاعدة | `dictionary/WordEntity.kt` |
 | Trie + N-grams + التطبيع العربي + الحذف | `dictionary/LocalPredictor.kt` |
 | الصوت | `voice/VoiceHelper.kt` |
-| التخزين المشفر + الإعدادات العادية | `data/SecurePrefs.kt` (+`AppSettings`) |
+| التخزين المشفر (`KeystoreVault` AES-256-GCM) + الإعدادات العادية | `data/KeystoreVault.kt` + `data/SecurePrefs.kt` (+`AppSettings`) |
 | تصدير/استيراد JSON عادي ومتحقَّق منه بلا كلمة مرور | `backup/` + `ui/BackupSection.kt` |
 | استيراد قاموس UTF-8 ودمجه ذريًا وتحديث الاقتراحات | `dictionary/DictionaryFileImporter.kt` |
 | هندسة المواضع الفيزيائية المشتركة بين الرسم واللمس | `keyboard/KeyboardPlacementPolicy.kt` |
 | محاذاة نافذة الحروف الثانوية بالمفتاح المصدر | `keyboard/SecondaryPopupPolicy.kt` |
-| شاشة الإعدادات (Compose) | `ui/SettingsActivity.kt` |
+| شاشة الإعدادات (Compose) مقسّمة لأقسام | `ui/SettingsActivity.kt` (+ `SettingsComponents`, `AiConnectionSection`, `DictionarySettingsSection`, `BackupSection`) |
 | طلب إذن الميكروفون | `ui/PermissionProxyActivity.kt` |
 
 ## بنية المشروع
@@ -171,8 +170,8 @@ base64 -w0 release.keystore   # الصق الناتج في سرّ KEYSTORE_BASE6
 - ✅ عربي/إنكليزي/أرقام مع RTL/LTR صحيح.
 - ✅ ارتفاع شريط الاقتراحات ثابت وصف الاقتراحات لا يختفي.
 - ✅ لا تعلّم/تخزين في الحقول الحساسة.
-- ✅ مسار AI اليدوي لا يرسل قبل إجراء صريح؛ ⚠️ التدقيق التلقائي opt-in يرسل بعد مهلة وعلامة ترقيم، لذلك لا تُعد صياغة §5 المطلقة مكتملة دون قرار صريح بشأن هذا الاستثناء.
-- ✅ المعاينة والاستبدال/التراجع مع التحقق من بقاء النطاق (لا فقدان نص).
-- ✅ اختبارات وحدات للسياسات والـ Trie والتطبيع والنطاقات — النتيجة الفعلية وعددها في تقرير CI والمحضر المحلي (§10.5).
-- ✅ بناء `assembleDebug` واختبار إقلاع على محاكي API 34 عبر GitHub Actions — انظر §9.2؛ لا يعني هذا اختبار كل مسار IME.
-- ⬜ اختبارات تكامل IME على أجهزة مرجعية متعددة، وRoom migration الحقيقي، والصوت/اللمس، وقياس زمن الظهور والذاكرة.
+- ✅ مسار AI اليدوي واقتراح التدقيق (تأكيد بضغطة واحدة) لا يرسلان أي نص قبل إجراء صريح.
+- ✅ المعاينة (مع دعم البث المتدرج الاختياري) والاستبدال/التراجع مع التحقق من بقاء النطاق (لا فقدان نص).
+- ✅ اختبارات وحدات لسياسات التخطيطات والـ Trie (حتى 50,000 كلمة) والتطبيع وربط الثنائيات و`AiProvider` (HTTPS `MockWebServer`) و`TranslationPolicy` وتلميحات الحقول الحساسة، بالإضافة إلى اختبار ترحيل `MIGRATION_1_2` في `androidTest`.
+- ✅ بناء `assembleDebug` و`assembleRelease` موقّع واختبار إقلاع المحاكي API 34 عبر GitHub Actions.
+- ⬜ اختبارات تكامل IME على أجهزة مرجعية حقيقية متعددة، والصوت/اللمس، وقياس زمن الظهور والذاكرة.

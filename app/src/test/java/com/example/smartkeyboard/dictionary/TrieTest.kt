@@ -59,4 +59,33 @@ class TrieTest {
         trie.insert("نور", 1)
         assertEquals(emptyList<String>(), trie.suggest("", 5))
     }
+
+    @Test
+    fun `tie breaking prefers lexicographically smaller words`() {
+        val trie = Trie()
+        trie.insert("abc", 5)
+        trie.insert("aaa", 5)
+        trie.insert("aab", 5)
+        trie.insert("abd", 5)
+        assertEquals(listOf("aaa", "aab"), trie.suggest("a", 2))
+    }
+
+    @Test
+    fun `branch and bound matches naive top-k across fifty thousand words`() {
+        val trie = Trie()
+        val entries = ArrayList<Pair<String, Int>>(50_000)
+        val prefixes = listOf("a", "b", "c", "م", "س")
+        for (i in 0 until 50_000) {
+            val word = "${prefixes[i % prefixes.size]}w$i"
+            val count = (i * 37) % 1000 + 1
+            entries.add(word to count)
+            trie.insert(word, count)
+        }
+        val expected = entries
+            .filter { it.first.startsWith("م") }
+            .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+            .take(8)
+            .map { it.first }
+        assertEquals(expected, trie.suggest("م", 8))
+    }
 }

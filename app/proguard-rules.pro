@@ -6,11 +6,8 @@
 # Room
 -dontwarn androidx.room.paging.**
 
-# security-crypto / Tink
--keep class com.google.crypto.tink.** { *; }
--dontwarn com.google.crypto.tink.**
-
 # Emoji picker
 -dontwarn androidx.emoji2.**
 
+# التشفير يتم مباشرةً عبر Android Keystore (KeystoreVault) دون مكتبة Tink/security-crypto خارجية.
 # منع تسجيل المفاتيح أو النصوص (سياسة الوثيقة §5) — لا نضيف أي Log خام أصلاً

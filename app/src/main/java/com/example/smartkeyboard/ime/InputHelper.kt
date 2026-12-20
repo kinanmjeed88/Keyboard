@@ -76,14 +76,35 @@ object InputHelper {
     private fun looksLikePasswordHint(hintText: String?): Boolean {
         val hint = hintText?.lowercase()?.trim().orEmpty()
         if (hint.isEmpty()) return false
-        if (hint.contains("كلمة المرور") || hint.contains("كلمه المرور")) return true
+        if (sensitiveHintPhrases.any { hint.contains(it) }) return true
         val tokens = hint.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
         return tokens.any { it in sensitiveHintTokens }
     }
 
+    private val sensitiveHintPhrases = listOf(
+        "كلمة المرور",
+        "كلمه المرور",
+        "الرقم السري",
+        "رقم البطاقة",
+        "رقم البطاقه",
+        "رمز التحقق",
+        "كود التحقق",
+        "رمز الأمان",
+        "رمز الامان",
+        "تاريخ الانتهاء",
+        "card number",
+        "security code",
+        "verification code",
+        "one-time password",
+        "one time password",
+        "account number"
+    )
+
     private val sensitiveHintTokens = setOf(
         "password", "passcode", "passwd", "pwd", "pin",
-        "باسورد", "رمز", "الرمز"
+        "otp", "cvv", "cvc", "ccv", "iban", "card", "credit", "debit",
+        "cardnumber", "pan", "routing", "swift", "ssn", "totp", "mfa", "2fa",
+        "باسورد", "رمز", "الرمز", "ايبان", "آيبان", "البطاقة", "البطاقه"
     )
 
     const val CONTEXT_MAX = 2000

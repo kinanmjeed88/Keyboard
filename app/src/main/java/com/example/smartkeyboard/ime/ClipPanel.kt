@@ -31,14 +31,14 @@ internal class ClipPanel(
     private val capture: () -> Unit,
     private val paste: (String) -> Unit,
     private val close: () -> Unit
-) : LinearLayout(context) {
+) : LinearLayout(context), PanelEditorHost {
     private val pad = (8 * resources.displayMetrics.density).toInt()
     private val body = LinearLayout(context).apply { orientation = VERTICAL }
     private var confirming = false
     private var editingEntry: ClipHistory.Entry? = null
     private var pendingDeleteEntry: ClipHistory.Entry? = null
     private var inlineEditor: EditText? = null
-    var onEditorModeChanged: ((Boolean) -> Unit)? = null
+    override var onEditorModeChanged: ((Boolean) -> Unit)? = null
     private val scrollView = ScrollView(context).apply {
         isFillViewport = true
         addView(body)
@@ -108,7 +108,7 @@ internal class ClipPanel(
     private fun activeEditor(): EditText? =
         if (editingEntry != null) inlineEditor else null
 
-    fun commitToActiveEditor(text: String): Boolean {
+    override fun commitToActiveEditor(text: String): Boolean {
         val editor = activeEditor() ?: return false
         val toInsert = if (editor.isSingleLine) text.replace("\n", "") else text
         if (toInsert.isEmpty()) return false
@@ -119,13 +119,13 @@ internal class ClipPanel(
         return true
     }
 
-    fun backspaceActiveEditor(): Boolean {
+    override fun backspaceActiveEditor(): Boolean {
         val editor = activeEditor() ?: return false
         editor.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
         return true
     }
 
-    fun enterActiveEditor(): Boolean {
+    override fun enterActiveEditor(): Boolean {
         if (activeEditor() == null) return false
         commitToActiveEditor("\n")
         return true
@@ -138,7 +138,7 @@ internal class ClipPanel(
     }
 
     /** Height the panel wants in editor mode (top strip), capped at [maxPx]. */
-    fun editorModeHeightPx(maxPx: Int): Int {
+    override fun editorModeHeightPx(maxPx: Int): Int {
         val widthPx = if (measuredWidth > 0) measuredWidth else resources.displayMetrics.widthPixels
         measure(
             MeasureSpec.makeMeasureSpec(widthPx, MeasureSpec.EXACTLY),
