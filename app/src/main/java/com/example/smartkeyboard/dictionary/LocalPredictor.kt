@@ -2,7 +2,6 @@ package com.example.smartkeyboard.dictionary
 
 import android.content.Context
 import com.example.smartkeyboard.data.KeyboardDataEvents
-import java.util.Collections
 import java.util.PriorityQueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -162,9 +161,7 @@ class Trie {
 /** Local Room/Trie/bigram predictor with independent learning and suggestion switches. */
 class LocalPredictor(context: Context) {
     private val db = DictionaryDatabase.get(context)
-    private val trie = Trie()
-    private val displayForms = Collections.synchronizedMap(HashMap<String, String>())
-    private val wordCounts = Collections.synchronizedMap(HashMap<String, Int>())
+    private val index = VocabularyIndex()
     private val loadMutex = Mutex()
 
     @Volatile private var learningEnabled = true
@@ -178,20 +175,14 @@ class LocalPredictor(context: Context) {
     private suspend fun ensureLoadedLocked() {
         if (loaded) return
         val top = withContext(Dispatchers.IO) { db.wordDao().top(MAX_WORDS) }
-        for (word in top) {
-            displayForms[word.word] = word.displayWord.ifBlank { word.word }
-            wordCounts[word.word] = word.count
-            trie.insert(word.word, word.count)
-        }
+        index.build(top)
         loaded = true
     }
 
     /** Reload Room into the Trie after a verified restore; stale suggestions must not survive. */
     suspend fun reload() {
         loadMutex.withLock {
-            trie.clear()
-            displayForms.clear()
-            wordCounts.clear()
+            index.clear()
             loaded = false
             ensureLoadedLocked()
         }
@@ -205,13 +196,8 @@ class LocalPredictor(context: Context) {
         suggestionsEnabled = enabled
     }
 
-    private fun displayForm(normalized: String, fallback: String? = null): String {
-        val display = fallback?.takeIf { it.isNotBlank() }
-            ?: displayForms[normalized]
-            ?: normalized
-        displayForms[normalized] = display
-        return display
-    }
+    private fun displayForm(normalized: String, fallback: String? = null): String =
+        index.displayForm(normalized, fallback)
 
     suspend fun suggestForPrefix(prefixRaw: String, limit: Int = 4): List<String> {
         if (!suggestionsEnabled || limit <= 0) return emptyList()
@@ -219,7 +205,7 @@ class LocalPredictor(context: Context) {
         if (prefix.isEmpty()) return emptyList()
         ensureLoaded()
         if (!suggestionsEnabled) return emptyList()
-        val fromTrie = trie.suggest(prefix, limit).map { displayForm(it) }
+        val fromTrie = index.prefixSuggestions(prefix, limit)
         val exact = if (fromTrie.size >= limit) {
             fromTrie
         } else {
@@ -235,25 +221,18 @@ class LocalPredictor(context: Context) {
         // Words that merely start with the typed prefix stay the exact stage's job.
         val fuzzy = fuzzyDisplayCandidates(prefix, limit)
             .filter { ArabicNormalizer.normalize(it).let { n -> !n.startsWith(prefix) || n == prefix } }
-        if (fuzzy.isEmpty()) return exact
-        if (prefix.length < 4) return (exact + fuzzy).distinct().take(limit)
-        // Reserve slots for the strongest corrections so exact completions cannot crowd
-        // out the word the user most likely meant.
-        val reserved = if (limit <= 1) limit else minOf(2, limit - 1)
-        val head = exact.take((limit - reserved).coerceAtLeast(0))
-        return (head + fuzzy).distinct().take(limit)
+        return FuzzyWordPolicy.mergeSuggestions(exact, fuzzy, prefix.length, limit)
     }
 
-    private fun fuzzyDisplayCandidates(normalizedTyped: String, limit: Int): List<String> {
-        if (FuzzyWordPolicy.maxDistance(normalizedTyped.length) == 0) return emptyList()
-        val snapshot = synchronized(wordCounts) {
-            wordCounts.entries.map { (word, count) -> word to count }
+    private suspend fun fuzzyDisplayCandidates(normalizedTyped: String, limit: Int): List<String> {
+        val maxDistance = FuzzyWordPolicy.maxDistance(normalizedTyped.length)
+        if (maxDistance == 0) return emptyList()
+        val pool = index.fuzzyPool(normalizedTyped.length, maxDistance)
+        if (pool.isEmpty()) return emptyList()
+        val scored = withContext(Dispatchers.Default) {
+            FuzzyWordPolicy.scored(normalizedTyped, pool)
         }
-        if (snapshot.isEmpty()) return emptyList()
-        return FuzzyWordPolicy.scored(normalizedTyped, snapshot)
-            .take(limit)
-            .map { displayForm(it.word) }
-            .distinct()
+        return scored.take(limit).map { displayForm(it.word) }.distinct()
     }
 
     suspend fun suggestNextWord(previousRaw: String, limit: Int = 3): List<String> {
@@ -272,10 +251,12 @@ class LocalPredictor(context: Context) {
         // A mistyped previous word must not break the chain: retry with near-identical
         // learned words (one edit away) as the bigram context.
         if (previous.length < 4) return emptyList()
-        val snapshot = synchronized(wordCounts) {
-            wordCounts.entries.map { (word, count) -> word to count }
+        val pool = index.fuzzyPool(
+            previous.length, FuzzyWordPolicy.maxDistance(previous.length)
+        )
+        val nearPredecessors = withContext(Dispatchers.Default) {
+            FuzzyWordPolicy.rank(previous, pool, limit)
         }
-        val nearPredecessors = FuzzyWordPolicy.rank(previous, snapshot, limit)
         if (nearPredecessors.isEmpty()) return emptyList()
         val merged = ArrayList<String>()
         for (near in nearPredecessors) {
@@ -346,9 +327,7 @@ class LocalPredictor(context: Context) {
             reload()
         } else {
             for ((surface, normalized) in candidates) {
-                displayForms[normalized] = surface
-                wordCounts[normalized] = (wordCounts[normalized] ?: 0) + 1
-                trie.insert(normalized)
+                index.addOrIncrement(normalized, surface)
             }
         }
     }
@@ -361,9 +340,7 @@ class LocalPredictor(context: Context) {
                 db.wordDao().clear()
                 db.bigramDao().clear()
             }
-            trie.clear()
-            displayForms.clear()
-            wordCounts.clear()
+            index.clear()
             loaded = false
         }
         KeyboardDataEvents.notifyDataChanged()

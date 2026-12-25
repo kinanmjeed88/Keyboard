@@ -75,6 +75,37 @@ class FuzzyWordPolicyTest {
     }
 
     @Test
+    fun mergeAppendsFuzzyForShortTypedWords() {
+        val merged = FuzzyWordPolicy.mergeSuggestions(
+            exact = listOf("سلام"), fuzzy = listOf("سجل"), typedLength = 3, limit = 8
+        )
+        assertEquals(listOf("سلام", "سجل"), merged)
+    }
+
+    @Test
+    fun mergeReservesSlotsForFuzzyOnLongerTypedWords() {
+        val exact = (1..8).map { "exact$it" }
+        val merged = FuzzyWordPolicy.mergeSuggestions(
+            exact = exact, fuzzy = listOf("السجل", "السجلات"), typedLength = 5, limit = 8
+        )
+        assertEquals(8, merged.size)
+        assertEquals(listOf("السجل", "السجلات"), merged.takeLast(2))
+        assertEquals(exact.take(6), merged.take(6))
+    }
+
+    @Test
+    fun mergeWithoutFuzzyReturnsExactAndRespectLimit() {
+        assertEquals(
+            listOf("one"),
+            FuzzyWordPolicy.mergeSuggestions(listOf("one", "one", "two"), emptyList(), 6, 1)
+        )
+        assertEquals(
+            listOf("corrected"),
+            FuzzyWordPolicy.mergeSuggestions(listOf("exact"), listOf("corrected"), 6, 1)
+        )
+    }
+
+    @Test
     fun hamzaCarriersUnifyWithPlainSpellings() {
         assertEquals(norm("مسوول"), norm("مسؤول"))
         assertEquals(norm("رييس"), norm("رئيس"))

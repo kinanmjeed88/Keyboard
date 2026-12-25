@@ -17,6 +17,15 @@ import com.example.smartkeyboard.keyboard.Layouts
  */
 object FuzzyWordPolicy {
 
+    /** Minimum typed length for near-prefix fuzzy matching (shorter prefixes are too ambiguous). */
+    const val MIN_PREFIX_TYPED_LENGTH = 4
+
+    /** How far beyond the typed length near-prefix candidates may extend. */
+    const val PREFIX_EXTRA_LENGTH = 8
+
+    /** Slots reserved for fuzzy corrections when the typed word is long enough. */
+    const val RESERVED_FUZZY_SLOTS = 2
+
     data class Scored(
         val word: String,
         val distance: Int,
@@ -45,7 +54,7 @@ object FuzzyWordPolicy {
                 continue
             }
             // Still typing a longer word: allow one wrong letter inside the typed prefix.
-            if (typed.length >= 4 && word.length > typed.length) {
+            if (typed.length >= MIN_PREFIX_TYPED_LENGTH && word.length > typed.length) {
                 val prefix = word.substring(0, typed.length)
                 val prefixDistance = damerauDistance(typed, prefix, limit)
                 if (prefixDistance <= limit) {
@@ -66,6 +75,30 @@ object FuzzyWordPolicy {
                 .thenByDescending { it.count }
                 .thenBy { it.word }
         )
+    }
+
+    /**
+     * Merges exact-prefix suggestions with fuzzy corrections into at most [limit] items.
+     * For short typed words fuzzy matches simply append after exact ones; for longer typed
+     * words up to [RESERVED_FUZZY_SLOTS] slots are guaranteed to fuzzy corrections so a
+     * full page of exact-prefix completions cannot crowd out the corrected word.
+     */
+    fun mergeSuggestions(
+        exact: List<String>,
+        fuzzy: List<String>,
+        typedLength: Int,
+        limit: Int
+    ): List<String> {
+        if (limit <= 0) return emptyList()
+        val exactLimited = exact.distinct().take(limit)
+        if (fuzzy.isEmpty()) return exactLimited
+        val fuzzyDistinct = fuzzy.distinct()
+        if (typedLength < MIN_PREFIX_TYPED_LENGTH) {
+            return (exactLimited + fuzzyDistinct).distinct().take(limit)
+        }
+        val reserved = if (limit <= 1) limit else minOf(RESERVED_FUZZY_SLOTS, limit - 1)
+        val head = exactLimited.take((limit - reserved).coerceAtLeast(0))
+        return (head + fuzzyDistinct).distinct().take(limit)
     }
 
     /** Ranked normalized fuzzy matches for [typedNormalized] among (word, count) candidates. */
