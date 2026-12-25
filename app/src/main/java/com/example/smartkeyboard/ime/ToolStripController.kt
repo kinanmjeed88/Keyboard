@@ -46,7 +46,7 @@ internal class ToolStripController(
     private val openClipboardPanel: () -> Unit,
     private val closeClipboardPanel: () -> Unit,
     private val hasClipboardForTranslation: () -> Boolean,
-    private val dismissClipboardChip: () -> Unit,
+    private val hideClipboardChip: () -> Unit,
     private val startVoice: () -> Unit,
     private val handleKeyboardAction: (KeyboardAction) -> Unit,
     private val editContextMenu: (Int) -> Unit,
@@ -161,7 +161,7 @@ internal class ToolStripController(
     fun showLanguages() {
         if (!canUseAi()) return
         val target = container() ?: return
-        dismissClipboardChip()
+        hideClipboardChip()
         setEmojiVisible(false)
         closeClipboardPanel()
         closeAllPanels()
@@ -210,7 +210,7 @@ internal class ToolStripController(
         back: () -> Unit = ::closeAllPanels
     ) {
         val target = container() ?: return
-        dismissClipboardChip()
+        hideClipboardChip()
         setEmojiVisible(false)
         closeAllPanels()
         val items = actions.map { action ->

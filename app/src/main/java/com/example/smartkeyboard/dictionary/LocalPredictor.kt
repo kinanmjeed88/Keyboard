@@ -20,6 +20,8 @@ object ArabicNormalizer {
                 '\u0670' -> continue
                 '\u0640' -> continue
                 '\u0621' -> '\u0621'
+                '\u0624' -> '\u0648'
+                '\u0626' -> '\u064A'
                 '\u0623', '\u0625', '\u0622', '\u0671' -> '\u0627'
                 '\u0649' -> '\u064A'
                 '\u0629' -> '\u0647'
@@ -162,6 +164,7 @@ class LocalPredictor(context: Context) {
     private val db = DictionaryDatabase.get(context)
     private val trie = Trie()
     private val displayForms = Collections.synchronizedMap(HashMap<String, String>())
+    private val wordCounts = Collections.synchronizedMap(HashMap<String, Int>())
     private val loadMutex = Mutex()
 
     @Volatile private var learningEnabled = true
@@ -177,6 +180,7 @@ class LocalPredictor(context: Context) {
         val top = withContext(Dispatchers.IO) { db.wordDao().top(MAX_WORDS) }
         for (word in top) {
             displayForms[word.word] = word.displayWord.ifBlank { word.word }
+            wordCounts[word.word] = word.count
             trie.insert(word.word, word.count)
         }
         loaded = true
@@ -187,6 +191,7 @@ class LocalPredictor(context: Context) {
         loadMutex.withLock {
             trie.clear()
             displayForms.clear()
+            wordCounts.clear()
             loaded = false
             ensureLoadedLocked()
         }
@@ -215,13 +220,40 @@ class LocalPredictor(context: Context) {
         ensureLoaded()
         if (!suggestionsEnabled) return emptyList()
         val fromTrie = trie.suggest(prefix, limit).map { displayForm(it) }
-        if (fromTrie.size >= limit) return fromTrie
-        val fromDb = withContext(Dispatchers.IO) {
-            db.wordDao().byPrefix(prefix, limit * 2)
-        }.map { displayForm(it.word, it.displayWord) }
+        val exact = if (fromTrie.size >= limit) {
+            fromTrie
+        } else {
+            val fromDb = withContext(Dispatchers.IO) {
+                db.wordDao().byPrefix(prefix, limit * 2)
+            }.map { displayForm(it.word, it.displayWord) }
+                .distinct()
+                .filter { ArabicNormalizer.normalize(it).startsWith(prefix) }
+            (fromTrie + fromDb).distinct().take(limit)
+        }
+        // Typo tolerance: a learned word typed with one wrong (often neighbouring) key —
+        // e.g. «السجل» typed «السحل» — has no exact-prefix path, so merge fuzzy matches.
+        // Words that merely start with the typed prefix stay the exact stage's job.
+        val fuzzy = fuzzyDisplayCandidates(prefix, limit)
+            .filter { ArabicNormalizer.normalize(it).let { n -> !n.startsWith(prefix) || n == prefix } }
+        if (fuzzy.isEmpty()) return exact
+        if (prefix.length < 4) return (exact + fuzzy).distinct().take(limit)
+        // Reserve slots for the strongest corrections so exact completions cannot crowd
+        // out the word the user most likely meant.
+        val reserved = if (limit <= 1) limit else minOf(2, limit - 1)
+        val head = exact.take((limit - reserved).coerceAtLeast(0))
+        return (head + fuzzy).distinct().take(limit)
+    }
+
+    private fun fuzzyDisplayCandidates(normalizedTyped: String, limit: Int): List<String> {
+        if (FuzzyWordPolicy.maxDistance(normalizedTyped.length) == 0) return emptyList()
+        val snapshot = synchronized(wordCounts) {
+            wordCounts.entries.map { (word, count) -> word to count }
+        }
+        if (snapshot.isEmpty()) return emptyList()
+        return FuzzyWordPolicy.scored(normalizedTyped, snapshot)
+            .take(limit)
+            .map { displayForm(it.word) }
             .distinct()
-            .filter { ArabicNormalizer.normalize(it).startsWith(prefix) }
-        return (fromTrie + fromDb).distinct().take(limit)
     }
 
     suspend fun suggestNextWord(previousRaw: String, limit: Int = 3): List<String> {
@@ -233,8 +265,30 @@ class LocalPredictor(context: Context) {
         val rows = withContext(Dispatchers.IO) {
             db.bigramDao().topNextWithDisplay(previous, limit)
         }
-        return rows.map { candidate -> displayForm(candidate.word, candidate.displayWord) }
-            .distinct().take(limit)
+        if (rows.isNotEmpty()) {
+            return rows.map { candidate -> displayForm(candidate.word, candidate.displayWord) }
+                .distinct().take(limit)
+        }
+        // A mistyped previous word must not break the chain: retry with near-identical
+        // learned words (one edit away) as the bigram context.
+        if (previous.length < 4) return emptyList()
+        val snapshot = synchronized(wordCounts) {
+            wordCounts.entries.map { (word, count) -> word to count }
+        }
+        val nearPredecessors = FuzzyWordPolicy.rank(previous, snapshot, limit)
+        if (nearPredecessors.isEmpty()) return emptyList()
+        val merged = ArrayList<String>()
+        for (near in nearPredecessors) {
+            val nearRows = withContext(Dispatchers.IO) {
+                db.bigramDao().topNextWithDisplay(near, limit)
+            }
+            for (candidate in nearRows) {
+                val display = displayForm(candidate.word, candidate.displayWord)
+                if (display !in merged) merged += display
+            }
+            if (merged.size >= limit) break
+        }
+        return merged.take(limit)
     }
 
     /** Learn committed surface text while retaining its original display spelling. */
@@ -293,6 +347,7 @@ class LocalPredictor(context: Context) {
         } else {
             for ((surface, normalized) in candidates) {
                 displayForms[normalized] = surface
+                wordCounts[normalized] = (wordCounts[normalized] ?: 0) + 1
                 trie.insert(normalized)
             }
         }
@@ -308,6 +363,7 @@ class LocalPredictor(context: Context) {
             }
             trie.clear()
             displayForms.clear()
+            wordCounts.clear()
             loaded = false
         }
         KeyboardDataEvents.notifyDataChanged()

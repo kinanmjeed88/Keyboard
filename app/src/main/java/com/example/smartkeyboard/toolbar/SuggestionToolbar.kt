@@ -116,11 +116,13 @@ class SuggestionToolbar @JvmOverloads constructor(
         chipContainer.removeAllViews()
 
         if (clipboardChipVisible) {
-            val preview = clipboardPreview.lineSequence().firstOrNull()?.trim().orEmpty()
+            // The chip shows the copied text itself — truncated to two words plus "..."
+            // for long copies — with no "paste:" prefix or other additions.
+            val preview = ClipboardPreviewPolicy.preview(clipboardPreview)
             val label = if (preview.isEmpty()) {
                 context.getString(R.string.clipboard_paste_chip)
             } else {
-                context.getString(R.string.clipboard_paste_preview, preview.take(28))
+                preview
             }
             val chip = LinearLayout(context).apply {
                 orientation = HORIZONTAL

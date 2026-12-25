@@ -123,7 +123,7 @@ class SmartKeyboardService : InputMethodService() {
         emojiController = EmojiController(
             onEmojiPicked = { emoji -> commitKeyText(emoji, triggerAutoProof = false) },
             onBeforeShow = {
-                clipboardController.dismissChip()
+                clipboardController.hideChipImplicitly()
                 toolController.closeAllPanels()
                 clipboardController.closePanel()
                 voiceController.close()
@@ -162,7 +162,7 @@ class SmartKeyboardService : InputMethodService() {
             currentGeneration = { inputGeneration },
             currentLang = { currentLang },
             onBeforeShow = {
-                clipboardController.dismissChip()
+                clipboardController.hideChipImplicitly()
                 toolController.closeAllPanels()
                 clipboardController.closePanel()
             },
@@ -170,7 +170,7 @@ class SmartKeyboardService : InputMethodService() {
             onCommitFinalFallback = { text -> commitKeyText(text, triggerAutoProof = false) },
             onFinalCommitted = {
                 keyboard?.onCharacterCommitted()
-                clipboardController.dismissChip()
+                clipboardController.hideChipImplicitly()
                 refreshSuggestions()
             },
             onBackspace = ::doBackspace,
@@ -195,7 +195,7 @@ class SmartKeyboardService : InputMethodService() {
                 selEnd = end
             },
             clipboardText = { clipboardController.getClipboardText() },
-            dismissClipboardChip = { clipboardController.dismissChip() },
+            hideClipboardChip = { clipboardController.hideChipImplicitly() },
             hideEmoji = { emojiController.setVisible(false) },
             refreshSuggestions = ::refreshSuggestions
         )
@@ -215,7 +215,7 @@ class SmartKeyboardService : InputMethodService() {
             hasClipboardForTranslation = {
                 !editorPolicy.clipboardBlocked && clipboardController.getClipboardText().isNotBlank()
             },
-            dismissClipboardChip = { clipboardController.dismissChip() },
+            hideClipboardChip = { clipboardController.hideChipImplicitly() },
             startVoice = { voiceController.start() },
             handleKeyboardAction = ::handleKeyboardAction,
             editContextMenu = ::editContextMenu,
@@ -473,7 +473,7 @@ class SmartKeyboardService : InputMethodService() {
                 try { predictor.ensureLoaded() } catch (_: Exception) { }
             }
         }
-        clipboardController.updateChip()
+        clipboardController.onInputSessionStarted()
         refreshSuggestions()
     }
 
@@ -498,11 +498,11 @@ class SmartKeyboardService : InputMethodService() {
         updateEditorPolicy(attribute)
         if (inputViewActive) {
             toolController.updateAiState()
-            clipboardController.updateChip()
+            clipboardController.onInputSessionStarted()
             refreshSuggestions()
         } else {
             toolbar?.setSuggestions(emptyList())
-            clipboardController.dismissChip()
+            clipboardController.onInputSessionEnded()
         }
     }
 
@@ -515,11 +515,11 @@ class SmartKeyboardService : InputMethodService() {
         selStart = newStart
         selEnd = newEnd
         if (!inputViewActive) return
-        if (newEnd > oldEnd && oldEnd >= 0) clipboardController.dismissChip()
+        if (newEnd > oldEnd && oldEnd >= 0) clipboardController.hideChipImplicitly()
         if (isSensitiveField) {
             cancelSuggestionWork()
             toolbar?.setSuggestions(emptyList())
-            clipboardController.dismissChip()
+            clipboardController.hideChipImplicitly()
             return
         }
         if (composingStart >= 0) {
@@ -560,6 +560,11 @@ class SmartKeyboardService : InputMethodService() {
         }
     }
 
+    override fun onWindowShown() {
+        super.onWindowShown()
+        if (inputViewActive) clipboardController.onInputSessionStarted()
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         applyKeyboardHeight(prefs.getKeyboardHeightDp(newConfig.orientation), persist = false)
@@ -575,7 +580,7 @@ class SmartKeyboardService : InputMethodService() {
         clipboardController.closePanel()
         voiceController.close()
         toolbar?.setSuggestions(emptyList())
-        clipboardController.dismissChip()
+        clipboardController.onInputSessionEnded()
         super.onFinishInputView(finishingInput)
     }
 
@@ -587,7 +592,7 @@ class SmartKeyboardService : InputMethodService() {
         cancelAsyncWork()
         aiController.resetState()
         toolbar?.setSuggestions(emptyList())
-        clipboardController.dismissChip()
+        clipboardController.onInputSessionEnded()
         super.onFinishInput()
     }
 
@@ -600,7 +605,7 @@ class SmartKeyboardService : InputMethodService() {
         clipboardController.closePanel()
         voiceController.close()
         toolbar?.setSuggestions(emptyList())
-        clipboardController.dismissChip()
+        clipboardController.onInputSessionEnded()
         super.onWindowHidden()
     }
 
@@ -628,7 +633,7 @@ class SmartKeyboardService : InputMethodService() {
             toolbar?.setSuggestions(emptyList())
         }
         if (policy.clipboardBlocked) {
-            clipboardController.dismissChip()
+            clipboardController.hideChipImplicitly()
             clipboardController.closePanel()
         }
         if (policy.automaticAiBlocked) aiController.cancelAutoProof()
@@ -767,7 +772,7 @@ class SmartKeyboardService : InputMethodService() {
             ic.endBatchEdit()
         }
         keyboard?.onCharacterCommitted()
-        clipboardController.dismissChip()
+        clipboardController.hideChipImplicitly()
         currentPrefix = null
         toolbar?.setSuggestions(emptyList())
         if (!editorPolicy.learningBlocked && appSettings.learningEnabled) {
@@ -798,7 +803,7 @@ class SmartKeyboardService : InputMethodService() {
         val ic = currentInputConnection ?: return
         ic.commitText(text, 1)
         keyboard?.onCharacterCommitted()
-        clipboardController.dismissChip()
+        clipboardController.hideChipImplicitly()
         refreshSuggestions()
     }
 
@@ -856,7 +861,7 @@ class SmartKeyboardService : InputMethodService() {
         }
         cancelSuggestionWork()
         toolbar?.setSuggestions(emptyList())
-        clipboardController.dismissChip()
+        clipboardController.hideChipImplicitly()
         refreshSuggestions()
     }
 
@@ -872,7 +877,7 @@ class SmartKeyboardService : InputMethodService() {
             aiController.autoProofSuppressed = true
             aiController.cancelAutoProof()
             ic.performEditorAction(action)
-            clipboardController.dismissChip()
+            clipboardController.hideChipImplicitly()
             refreshSuggestions()
         }
     }
