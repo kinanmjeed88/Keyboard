@@ -26,7 +26,22 @@ internal class ClipHistory(scope: CoroutineScope, private val prefs: SecurePrefs
     private val operations = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     var entries = emptyList<Entry>()
         private set
-    var onChange: () -> Unit = {}
+
+    private val listeners = mutableSetOf<() -> Unit>()
+
+    /**
+     * Subscribes [listener] to entry changes; returns the unsubscribe action.
+     * Multiple subscribers coexist — subscribing never replaces an earlier one.
+     */
+    fun subscribe(listener: () -> Unit): () -> Unit {
+        synchronized(listeners) { listeners += listener }
+        return { synchronized(listeners) { listeners -= listener } }
+    }
+
+    private fun notifyChanged() {
+        val snapshot = synchronized(listeners) { listeners.toList() }
+        snapshot.forEach { it() }
+    }
 
     init {
         scope.launch {
@@ -70,7 +85,7 @@ internal class ClipHistory(scope: CoroutineScope, private val prefs: SecurePrefs
             prefs.writeClipData(data.toString())
         }
         entries = active
-        onChange()
+        notifyChanged()
     }
 
     private suspend fun update(transform: (List<Entry>) -> List<Entry>) {
@@ -87,7 +102,7 @@ internal class ClipHistory(scope: CoroutineScope, private val prefs: SecurePrefs
         }
         if (!prefs.writeClipData(data.toString())) return
         entries = next
-        onChange()
+        notifyChanged()
     }
 
     /** Re-read a committed restore through the same writer queue, then refresh the visible panel. */

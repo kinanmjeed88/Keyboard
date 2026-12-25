@@ -60,10 +60,6 @@ internal class ClipboardController(
         refreshChip()
     }
 
-    init {
-        history.onChange = { panel?.render() }
-    }
-
     fun startListening() {
         clipboard.addPrimaryClipChangedListener(clipListener)
         captureCurrentClip(CaptureSource.POLL)

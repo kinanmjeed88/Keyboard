@@ -40,6 +40,7 @@ internal class ClipPanel(
     private var pendingDeleteEntry: ClipHistory.Entry? = null
     private var inlineEditor: EditText? = null
     override var onEditorModeChanged: ((Boolean) -> Unit)? = null
+    private var unsubscribeHistory: (() -> Unit)? = null
     private val scrollView = ScrollView(context).apply {
         isFillViewport = true
         addView(body)
@@ -100,8 +101,14 @@ internal class ClipPanel(
         strip.addView(clearAllView, LayoutParams(-2, -1))
         addView(strip, LayoutParams(-1, dp(32)).apply { setMargins(pad, dp(2), pad, dp(2)) })
         addView(scrollView, LayoutParams(-1, 0, 1f))
-        history.onChange = { post { render() } }
+        unsubscribeHistory = history.subscribe { post { render() } }
         render()
+    }
+
+    override fun onDetachedFromWindow() {
+        unsubscribeHistory?.invoke()
+        unsubscribeHistory = null
+        super.onDetachedFromWindow()
     }
 
     // ——— Soft-keyboard routing while a panel editor is active ———
