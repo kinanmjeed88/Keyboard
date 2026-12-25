@@ -57,7 +57,7 @@ internal class ClipboardController(
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         chipPolicy.onNewClipboardItem()
         captureCurrentClip(CaptureSource.LISTENER)
-        updateChip()
+        refreshChip()
     }
 
     init {
@@ -144,7 +144,7 @@ internal class ClipboardController(
             // recognised there and not stored twice.
             chipPolicy.onNewClipboardItem()
             captureOwnCopy(text)
-            updateChip()
+            refreshChip()
             toolbar()?.showCopyConfirmation()
         } catch (_: RuntimeException) {
             toolbar()?.showMessage("تعذر النسخ إلى حافظة النظام.", isError = true)
@@ -156,17 +156,32 @@ internal class ClipboardController(
         val text = getClipboardText()
         if (text.isBlank()) return
         onPasteToEditor(text)
-        dismissChip()
+        onPasteConsumed()
     }
 
-    /** Explicit dismissal (× button / consumed paste): sticks for this clip generation. */
-    fun dismissChip() {
+    // ——— Semantic chip events (the only chip API other components should call) ———
+
+    /** User typed/committed text: hide the chip for this session only. */
+    fun onUserTyped() = hideChipNow()
+
+    /** Another panel/preview is opening: hide the chip for this session only. */
+    fun onPanelOpening() = hideChipNow()
+
+    /** Current editor blocks clipboard access: hide until a usable editor/session. */
+    fun onBlockedEditor() = hideChipNow()
+
+    /** The × button: sticks for this clip generation across sessions. */
+    fun onExplicitDismiss() = dismissChipNow()
+
+    /** The clip was consumed by a paste: sticks for this clip generation. */
+    fun onPasteConsumed() = dismissChipNow()
+
+    private fun dismissChipNow() {
         chipPolicy.dismiss()
         toolbar()?.setClipboardActionVisible(false)
     }
 
-    /** Transient hiding (typing, panels, blocked editors): cleared by the next session. */
-    fun hideChipImplicitly() {
+    private fun hideChipNow() {
         chipPolicy.hideImplicitly()
         toolbar()?.setClipboardActionVisible(false)
     }
@@ -175,24 +190,24 @@ internal class ClipboardController(
     fun onInputSessionStarted() {
         chipPolicy.onInputSessionStarted()
         captureCurrentClip(CaptureSource.POLL)
-        updateChip()
+        refreshChip()
     }
 
     /** Session ended: hide without latching dismissal for the current clip generation. */
     fun onInputSessionEnded() {
-        updateChip()
+        refreshChip()
     }
 
-    fun updateChip() {
+    fun refreshChip() {
         val tb = toolbar() ?: return
+        val text = if (isInputActive() && !isClipboardBlocked()) getClipboardText() else ""
         val mayShow = chipPolicy.shouldShow(
-            hasClipboardText = true,
+            hasClipboardText = text.isNotBlank(),
             inputViewActive = isInputActive(),
             clipboardAllowed = !isClipboardBlocked(),
             quickActionEnabled = appSettings.clipboardQuickActionEnabled
         )
-        val text = if (mayShow) getClipboardText() else ""
-        tb.setClipboardActionVisible(text.isNotBlank(), text)
+        tb.setClipboardActionVisible(mayShow, if (mayShow) text else "")
     }
 
     fun openPanel() {
@@ -201,7 +216,7 @@ internal class ClipboardController(
             return
         }
         val target = container() ?: return
-        hideChipImplicitly()
+        onPanelOpening()
         onBeforeOpenPanel()
         captureCurrentClip(CaptureSource.POLL)
         val created = ClipPanel(

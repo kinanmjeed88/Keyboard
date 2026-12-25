@@ -41,7 +41,7 @@ internal class AiController(
     private val selectionEnd: () -> Int,
     private val updateSelection: (Int, Int) -> Unit,
     private val clipboardText: () -> String,
-    private val hideClipboardChip: () -> Unit,
+    private val onPanelOpening: () -> Unit,
     private val hideEmoji: () -> Unit,
     private val refreshSuggestions: () -> Unit
 ) {
@@ -204,7 +204,7 @@ internal class AiController(
                                     canUseAi(automatic = false)
                                 ) {
                                     toolbar()?.clearMessage()
-                                    hideClipboardChip()
+                                    onPanelOpening()
                                     previewCard()?.showStreaming(target.fieldText, partial)
                                 }
                             }
@@ -223,7 +223,7 @@ internal class AiController(
                     } else {
                         lastAiResult = text
                         toolbar()?.clearMessage()
-                        hideClipboardChip()
+                        onPanelOpening()
                         previewCard()?.showReady(target.fieldText, text)
                     }
                 }.onFailure { error ->
@@ -365,7 +365,7 @@ internal class AiController(
                 cursor = undo.start + newText.length
             )
         }
-        hideClipboardChip()
+        onPanelOpening()
         previewCard()?.showApplied(target.fieldText, newText)
         toolbar()?.clearMessage()
         refreshSuggestions()
