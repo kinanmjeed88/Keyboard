@@ -30,7 +30,8 @@ internal class ClipPanel(
     private val prefs: SecurePrefs,
     private val capture: () -> Unit,
     private val paste: (String) -> Unit,
-    private val close: () -> Unit
+    private val close: () -> Unit,
+    private val onHistoryCleared: () -> Unit = {}
 ) : LinearLayout(context), PanelEditorHost {
     private val pad = (8 * resources.displayMetrics.density).toInt()
     private val body = LinearLayout(context).apply { orientation = VERTICAL }
@@ -69,7 +70,7 @@ internal class ClipPanel(
         isClickable = true
         isFocusable = true
         applyStripRipple(this)
-        setOnClickListener { history.clearRecent(); render() }
+        setOnClickListener { history.clearRecent(); onHistoryCleared(); render() }
     }
     private val clearAllView = TextView(context).apply {
         text = "مسح الكل"
@@ -82,7 +83,7 @@ internal class ClipPanel(
         isFocusable = true
         applyStripRipple(this)
         setOnClickListener {
-            if (confirming) { history.clearAll(); confirming = false } else confirming = true
+            if (confirming) { history.clearAll(); onHistoryCleared(); confirming = false } else confirming = true
             render()
         }
     }

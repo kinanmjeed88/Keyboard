@@ -45,12 +45,18 @@ internal class ClipboardController(
     var panel: ClipPanel? = null
         private set
 
-    /** Fingerprint of the last clip actually stored in history; see [ClipboardCapturePolicy]. */
-    private var lastStoredFingerprint: String? = null
+    /**
+     * Single decision point for history capture. The persisted fingerprint hash survives
+     * process death, so polls never resurrect a deleted clip. See [ClipboardCaptureCoordinator].
+     */
+    private val captureCoordinator = ClipboardCaptureCoordinator(
+        initialFingerprintHash = prefs.clipFingerprintHash.takeIf { it.isNotEmpty() },
+        persistHash = { hash -> prefs.clipFingerprintHash = hash.orEmpty() }
+    )
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         chipPolicy.onNewClipboardItem()
-        capturePrimaryClip(force = true)
+        captureCurrentClip(CaptureSource.LISTENER)
         updateChip()
     }
 
@@ -60,7 +66,7 @@ internal class ClipboardController(
 
     fun startListening() {
         clipboard.addPrimaryClipChangedListener(clipListener)
-        pollPrimaryClip()
+        captureCurrentClip(CaptureSource.POLL)
     }
 
     fun stopListening() {
@@ -106,29 +112,21 @@ internal class ClipboardController(
 
     fun getClipboardText(): String = clipboardTexts().joinToString("\n")
 
-    /**
-     * Store the current primary clip if history is enabled. Listener events force the store
-     * (a fresh copy always counts, even of identical text); polls store only when the clip
-     * differs from the last stored one. See [ClipboardCapturePolicy].
-     */
-    private fun capturePrimaryClip(force: Boolean) {
-        val texts = readPrimaryClipTexts().filter { it.isNotBlank() }
-        if (texts.isEmpty() || !prefs.historyEnabled) return
-        val toStore = if (force) {
-            texts
-        } else {
-            ClipboardCapturePolicy.textsToStoreOnPoll(texts, lastStoredFingerprint)
-        }
-        if (toStore.isEmpty()) return
-        lastStoredFingerprint = ClipboardCapturePolicy.fingerprint(texts)
+    /** Observe the current primary clip for [source] and store whatever the coordinator admits. */
+    private fun captureCurrentClip(source: CaptureSource) {
+        val toStore = captureCoordinator.decide(
+            readPrimaryClipTexts(), source, prefs.historyEnabled
+        )
         toStore.forEach(history::add)
     }
 
-    /** Poll-style capture used when the panel opens or history is (just) enabled. */
-    fun captureClip() = capturePrimaryClip(force = false)
-
-    /** Recover the newest clip at input-session start; a no-op if it is already stored. */
-    fun pollPrimaryClip() = capturePrimaryClip(force = false)
+    /** Record text this keyboard just copied, without re-reading the system clipboard. */
+    private fun captureOwnCopy(text: String) {
+        val toStore = captureCoordinator.decide(
+            listOf(text), CaptureSource.OWN_COPY, prefs.historyEnabled
+        )
+        toStore.forEach(history::add)
+    }
 
     fun copyText(text: String?) {
         if (!isInputActive()) return
@@ -142,10 +140,10 @@ internal class ClipboardController(
         }
         try {
             clipboard.setPrimaryClip(ClipData.newPlainText("text", text))
-            // Record immediately instead of relying solely on the change listener (which
-            // is also forced when it fires; history de-duplicates by text).
+            // Record through the coordinator now; the listener echo it triggers is
+            // recognised there and not stored twice.
             chipPolicy.onNewClipboardItem()
-            capturePrimaryClip(force = true)
+            captureOwnCopy(text)
             updateChip()
             toolbar()?.showCopyConfirmation()
         } catch (_: RuntimeException) {
@@ -176,7 +174,7 @@ internal class ClipboardController(
     /** New input session: re-offer the current clip and recover any missed newest clip. */
     fun onInputSessionStarted() {
         chipPolicy.onInputSessionStarted()
-        pollPrimaryClip()
+        captureCurrentClip(CaptureSource.POLL)
         updateChip()
     }
 
@@ -205,12 +203,15 @@ internal class ClipboardController(
         val target = container() ?: return
         hideChipImplicitly()
         onBeforeOpenPanel()
-        pollPrimaryClip()
+        captureCurrentClip(CaptureSource.POLL)
         val created = ClipPanel(
             context = target.context,
             history = history,
             prefs = prefs,
-            capture = ::captureClip,
+            capture = { captureCurrentClip(CaptureSource.POLL) },
+            onHistoryCleared = {
+                captureCoordinator.onHistoryCleared(readPrimaryClipTexts())
+            },
             paste = { text ->
                 if (isInputActive() && !isClipboardBlocked()) onPasteToEditor(text)
                 closePanel()

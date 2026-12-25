@@ -41,6 +41,20 @@ class SecurePrefs(context: Context) {
     val clipData: String
         get() = readEncrypted(KEY_CLIP_DATA, "[]")
 
+    /**
+     * SHA-256 fingerprint (hex) of the last primary clip stored into history.
+     * Persisted so a deleted clip is not resurrected by a capture poll after
+     * the IME process restarts. This is a hash, never the clip text itself.
+     */
+    var clipFingerprintHash: String
+        get() = readEncrypted(KEY_CLIP_FP_HASH, "")
+        set(value) {
+            val editor = prefs.edit()
+            if (putEncrypted(editor, KEY_CLIP_FP_HASH, value)) {
+                editor.commit()
+            }
+        }
+
     suspend fun readClipData(): String = withContext(Dispatchers.IO) {
         ClipboardStorage.mutex.withLock { clipData }
     }
@@ -143,6 +157,7 @@ class SecurePrefs(context: Context) {
         const val HEIGHTS_STORE_NAME = "keyboard_heights"
         private const val KEY_HISTORY_ENABLED = "history_enabled"
         private const val KEY_CLIP_DATA = "clip_data"
+        private const val KEY_CLIP_FP_HASH = "clip_fp_hash"
         private const val KEY_API_KEY = "api_key"
         private const val KEY_BASE_URL = "base_url"
         private const val KEY_MODEL_NAME = "model_name"
