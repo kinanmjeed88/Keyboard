@@ -19,6 +19,39 @@ class ClipboardChipPolicyTest {
     }
 
     @Test
+    fun implicitHideIsClearedByANewInputSession() {
+        val policy = ClipboardChipPolicy()
+        policy.onNewClipboardItem()
+        assertTrue(policy.visible())
+
+        policy.hideImplicitly() // typing, opening a panel, entering a blocked editor
+        assertFalse(policy.visible())
+
+        policy.onInputSessionStarted() // switching apps re-offers the still-current clip
+        assertTrue(policy.visible())
+    }
+
+    @Test
+    fun explicitDismissalSurvivesNewSessionsUntilANewClip() {
+        val policy = ClipboardChipPolicy()
+        policy.onNewClipboardItem()
+        policy.dismiss()
+        policy.onInputSessionStarted()
+        assertFalse(policy.visible())
+
+        policy.onNewClipboardItem()
+        assertTrue(policy.visible())
+    }
+
+    @Test
+    fun endingASessionDoesNotLatchDismissal() {
+        val policy = ClipboardChipPolicy()
+        policy.onNewClipboardItem()
+        policy.onInputSessionEnded()
+        assertTrue(policy.visible())
+    }
+
+    @Test
     fun newClipNeverBypassesEditorOrSettingRestrictions() {
         val policy = ClipboardChipPolicy()
         policy.onNewClipboardItem()

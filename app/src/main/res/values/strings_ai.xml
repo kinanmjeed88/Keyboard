@@ -9,7 +9,6 @@
     <string name="regenerate">إعادة توليد</string>
     <string name="clipboard_reply_chip">رد ذكي على الحافظة</string>
     <string name="clipboard_paste_chip">لصق النص المنسوخ</string>
-    <string name="clipboard_paste_preview">لصق: %1$s</string>
     <string name="clipboard_chip_description">لصق النص المنسوخ. اضغط مطولاً للرد عليه بالذكاء الاصطناعي.</string>
     <string name="generating">جارٍ التوليد…</string>
     <string name="text_copied">تم النسخ</string>
