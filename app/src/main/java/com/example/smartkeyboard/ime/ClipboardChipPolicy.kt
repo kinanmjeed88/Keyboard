@@ -27,9 +27,6 @@ class ClipboardChipPolicy {
         implicitlyHidden = false
     }
 
-    /** Ends the session without latching dismissal: visibility is already gated by input activity. */
-    fun onInputSessionEnded() = Unit
-
     /** Explicit dismissal: the × button or a consumed paste, for this clipboard generation. */
     fun dismiss() {
         explicitlyDismissed = true

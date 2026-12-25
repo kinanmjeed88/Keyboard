@@ -88,7 +88,7 @@ internal class ClipboardController(
                 item.text?.toString()?.takeIf { it.isNotEmpty() }
                     // HTML-only clips carry no item.text; recover their plain text.
                     ?: if (hasTextMime) {
-                        item.htmlText?.let(::htmlToPlainText)?.takeIf { it.isNotBlank() }
+                        item.htmlText?.let(HtmlTextConverter::toPlainText)?.takeIf { it.isNotBlank() }
                     } else {
                         null
                     }
@@ -96,41 +96,6 @@ internal class ClipboardController(
         } catch (_: RuntimeException) {
             emptyList()
         }
-    }
-
-    /** Minimal HTML-to-text recovery for HTML-only clips (tags, basic entities). */
-    private fun htmlToPlainText(html: String): String {
-        val withoutBlocks = html
-            .replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), " ")
-            .replace(Regex("(?i)<br\\s*/?>"), "\n")
-            .replace(Regex("(?i)</(p|div|li|tr|h[1-6])>"), "\n")
-        val stripped = withoutBlocks.replace(Regex("<[^>]+>"), "")
-        val entities = mapOf(
-            "&amp;" to "&", "&lt;" to "<", "&gt;" to ">",
-            "&quot;" to "\"", "&#39;" to "'", "&apos;" to "'", "&nbsp;" to " "
-        )
-        val decoded = StringBuilder(stripped.length)
-        var index = 0
-        while (index < stripped.length) {
-            val ch = stripped[index]
-            if (ch == '&') {
-                val semi = stripped.indexOf(';', index)
-                if (semi in (index + 1)..(index + 10)) {
-                    val entity = stripped.substring(index, semi + 1)
-                    val numeric = entity.removePrefix("&#").removeSuffix(";").toIntOrNull()
-                    val replacement = entities[entity]
-                        ?: numeric?.takeIf { it in 0..0xFFFF }?.let { String(charArrayOf(it.toChar())) }
-                    if (replacement != null) {
-                        decoded.append(replacement)
-                        index = semi + 1
-                        continue
-                    }
-                }
-            }
-            decoded.append(ch)
-            index++
-        }
-        return decoded.toString().trim()
     }
 
     /** Texts available to show/paste into the current editor (destination-gated). */
@@ -217,7 +182,6 @@ internal class ClipboardController(
 
     /** Session ended: hide without latching dismissal for the current clip generation. */
     fun onInputSessionEnded() {
-        chipPolicy.onInputSessionEnded()
         updateChip()
     }
 

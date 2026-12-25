@@ -1,5 +1,7 @@
 package com.example.smartkeyboard.dictionary
 
+import com.example.smartkeyboard.keyboard.Layouts
+
 /**
  * Typo-aware matching between a typed (normalized) prefix and learned words.
  *
@@ -164,22 +166,13 @@ object FuzzyWordPolicy {
         return CONFUSION_PAIRS.contains(pair)
     }
 
-    // Adjacency derived from the app's own logical rows (Layouts.AR_ROW*/EN_ROW*, left to
-    // right), normalized the same way dictionary keys are (ArabicNormalizer rules), plus
-    // same-column keys of consecutive rows as approximate vertical neighbours.
+    // Adjacency derived from the app's own logical layout rows (Layouts), normalized the
+    // same way dictionary keys are (ArabicNormalizer rules), plus same-column keys of
+    // consecutive rows as approximate vertical neighbours. Layouts remains the single
+    // source of truth: editing a row there updates neighbour typo detection automatically.
     private val NEIGHBOUR_PAIRS: Set<Pair<Char, Char>> = buildNeighbourPairs()
 
     private fun buildNeighbourPairs(): Set<Pair<Char, Char>> {
-        val arabicRows = listOf(
-            listOf('ض', 'ص', 'ث', 'ق', 'ف', 'غ', 'ع', 'ه', 'خ', 'ح', 'ج'),
-            listOf('ش', 'س', 'ي', 'ب', 'ل', 'ا', 'ت', 'ن', 'م', 'ك', 'ط'),
-            listOf('ذ', 'ء', 'و', 'ر', 'ي', 'ه', 'و', 'ز', 'ظ', 'د')
-        )
-        val latinRows = listOf(
-            listOf('q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'),
-            listOf('a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'),
-            listOf('z', 'x', 'c', 'v', 'b', 'n', 'm')
-        )
         val pairs = HashSet<Pair<Char, Char>>()
         fun addRows(rows: List<List<Char>>) {
             for (row in rows) {
@@ -196,8 +189,12 @@ object FuzzyWordPolicy {
                 }
             }
         }
-        addRows(arabicRows)
-        addRows(latinRows)
+        for (group in Layouts.letterNeighborRowGroups) {
+            val normalizedRows = group.map { row ->
+                row.mapNotNull { key -> ArabicNormalizer.normalize(key).singleOrNull() }
+            }
+            addRows(normalizedRows)
+        }
         return pairs
     }
 

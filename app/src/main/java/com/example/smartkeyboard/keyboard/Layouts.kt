@@ -37,6 +37,15 @@ object Layouts {
     private val EN_ROW2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
     private val EN_ROW3 = listOf("z", "x", "c", "v", "b", "n", "m")
 
+    /**
+     * Letter rows grouped per language (Arabic, then English) — the single source of truth
+     * for keyboard-neighbour calculations in typo-tolerant suggestions.
+     */
+    internal val letterNeighborRowGroups: List<List<List<String>>> = listOf(
+        listOf(AR_ROW1, AR_ROW2, AR_ROW3),
+        listOf(EN_ROW1, EN_ROW2, EN_ROW3)
+    )
+
     // LocaleKeyboardInfos.numbersPopupKeys in the supplied APK, in digit order 1…9,0.
     private val NUMBER_SECONDARIES = listOf(
         listOf("¹", "½", "⅓", "¼", "⅛"),

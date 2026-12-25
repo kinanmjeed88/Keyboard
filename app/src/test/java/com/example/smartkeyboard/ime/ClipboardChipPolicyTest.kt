@@ -44,14 +44,6 @@ class ClipboardChipPolicyTest {
     }
 
     @Test
-    fun endingASessionDoesNotLatchDismissal() {
-        val policy = ClipboardChipPolicy()
-        policy.onNewClipboardItem()
-        policy.onInputSessionEnded()
-        assertTrue(policy.visible())
-    }
-
-    @Test
     fun newClipNeverBypassesEditorOrSettingRestrictions() {
         val policy = ClipboardChipPolicy()
         policy.onNewClipboardItem()

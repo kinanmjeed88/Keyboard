@@ -63,6 +63,18 @@ class FuzzyWordPolicyTest {
     }
 
     @Test
+    fun neighboursComeFromTheLiveLayoutRows() {
+        // Horizontal neighbours in the Arabic top row and Latin row, plus a vertical
+        // same-column pair (ض over ش), plus a normalized-row pair: ة normalizes to ه,
+        // so ه is adjacent to و on the third Arabic row.
+        assertTrue(FuzzyWordPolicy.areNeighbours('ض', 'ص'))
+        assertTrue(FuzzyWordPolicy.areNeighbours('q', 'w'))
+        assertTrue(FuzzyWordPolicy.areNeighbours('ض', 'ش'))
+        assertTrue(FuzzyWordPolicy.areNeighbours('ه', 'و'))
+        assertFalse(FuzzyWordPolicy.areNeighbours('ض', 'ج'))
+    }
+
+    @Test
     fun hamzaCarriersUnifyWithPlainSpellings() {
         assertEquals(norm("مسوول"), norm("مسؤول"))
         assertEquals(norm("رييس"), norm("رئيس"))
